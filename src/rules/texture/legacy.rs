@@ -2,39 +2,13 @@
 
 use std::collections::HashMap;
 
+use super::constraints::{PreparedDirection, PreparedFilters};
+use super::models::{netherrack_turn, visible_four_way};
+
 use crate::types::{
     CompiledRotation, Face, Int3, MAX_FILTER_COUNT, RotationInfo, RotationKind, TextureAlgorithm,
+    rotate_xz,
 };
-
-pub(crate) fn rotate_xz(x: i32, z: i32, direction: i32) -> (i32, i32) {
-    match direction / 90 {
-        1 => (-z, x),
-        2 => (-x, -z),
-        3 => (z, -x),
-        _ => (x, z),
-    }
-}
-
-/// Netherrack's visible raw-PNG rotations for model indices 0 through 15.
-/// Face order is up, down, north, south, east, west.
-const NETHERRACK_FACE_ROTATIONS: [[u8; 6]; 16] = [
-    [0, 0, 0, 0, 0, 0],
-    [0, 2, 2, 0, 1, 3],
-    [0, 0, 2, 2, 2, 2],
-    [2, 0, 2, 0, 3, 1],
-    [1, 3, 0, 0, 0, 0],
-    [1, 1, 3, 1, 2, 0],
-    [1, 3, 2, 2, 2, 2],
-    [3, 3, 1, 3, 2, 0],
-    [2, 2, 0, 0, 0, 0],
-    [2, 0, 0, 2, 3, 1],
-    [2, 2, 2, 2, 2, 2],
-    [0, 2, 0, 2, 1, 3],
-    [3, 1, 0, 0, 0, 0],
-    [3, 3, 1, 3, 0, 2],
-    [3, 1, 2, 2, 2, 2],
-    [1, 1, 3, 1, 0, 2],
-];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SelectorFamily {
@@ -42,67 +16,10 @@ enum SelectorFamily {
     Netherrack,
 }
 
-/// One direction-specific, fully compiled runtime filter.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct PreparedDirection {
-    pub constraints: Vec<CompiledRotation>,
-    pub forced_errors: i32,
-}
-
-/// Compiled filters for every configured direction, plus recoverable conflicts.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct PreparedFilters {
-    pub directions: Vec<PreparedDirection>,
-    pub conflicts_by_direction: Vec<(i32, Vec<Int3>)>,
-}
-
-impl PreparedFilters {
-    /// Describes masks that can never match and consume the error budget.
-    pub fn warning(&self) -> Option<String> {
-        if self.conflicts_by_direction.is_empty() {
-            return None;
-        }
-        let details = self
-            .conflicts_by_direction
-            .iter()
-            .map(|(direction, offsets)| {
-                let offsets = offsets
-                    .iter()
-                    .map(|offset| format!("({}, {}, {})", offset.x, offset.y, offset.z))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                format!("direction {direction}: {offsets}")
-            })
-            .collect::<Vec<_>>()
-            .join("; ");
-        Some(format!(
-            "combined observations create forced block errors ({details})"
-        ))
-    }
-}
-
 fn family(kind: RotationKind) -> SelectorFamily {
     match kind {
         RotationKind::StandardFourWay | RotationKind::StandardSide => SelectorFamily::Standard,
         RotationKind::Netherrack(_) => SelectorFamily::Netherrack,
-    }
-}
-
-fn face_index(face: Face) -> usize {
-    match face {
-        Face::Up => 0,
-        Face::Down => 1,
-        Face::North => 2,
-        Face::South => 3,
-        Face::East => 4,
-        Face::West => 5,
-    }
-}
-
-fn visible_four_way(algorithm: TextureAlgorithm, index: u8) -> u8 {
-    match algorithm {
-        TextureAlgorithm::Vanilla3 => index >> 2,
-        _ => index & 3,
     }
 }
 
@@ -122,9 +39,7 @@ fn acceptance_mask(observation: RotationInfo, algorithm: TextureAlgorithm) -> u1
             RotationKind::StandardSide => {
                 visible_four_way(algorithm, index) & 1 == observation.rotation
             }
-            RotationKind::Netherrack(face) => {
-                NETHERRACK_FACE_ROTATIONS[index as usize][face_index(face)] == observation.rotation
-            }
+            RotationKind::Netherrack(face) => netherrack_turn(index, face) == observation.rotation,
         };
         if accepted {
             mask |= 1 << index;
@@ -197,9 +112,9 @@ fn compile_direction(
             });
         } else {
             constraints.push(CompiledRotation {
-                x,
-                y,
-                z,
+                x: i32::from(x),
+                y: i32::from(y),
+                z: i32::from(z),
                 accepted_indices,
             });
         }
@@ -216,7 +131,7 @@ fn compile_direction(
 }
 
 /// Compiles semantic face observations into one acceptance mask per block.
-pub fn prepare_filters(
+pub(crate) fn prepare_filters(
     observations: &[RotationInfo],
     algorithm: TextureAlgorithm,
     directions: &[i32],
@@ -279,7 +194,7 @@ pub fn prepare_filters(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::texture::get_texture;
+    use crate::rules::texture::{get_texture, models::NETHERRACK_FACE_ROTATIONS};
 
     #[test]
     fn bedrock_rejects_java_face_mappings() {

@@ -3,7 +3,14 @@
 //! The structure follows TextureRotations' small Java implementations. Rust's
 //! explicit wrapping methods preserve the algorithms' two's-complement overflow.
 
+use super::random::{coord_seed, stafford_mix13};
 use crate::types::TextureAlgorithm;
+
+pub(crate) mod constraints;
+pub(crate) mod faces;
+pub(crate) mod legacy;
+mod models;
+pub(crate) mod optifine;
 
 const JAVA_MULTIPLIER: u64 = 0x5deece66d;
 const JAVA_MASK: u64 = (1 << 48) - 1;
@@ -13,13 +20,6 @@ const SODIUM_PHI: u64 = 0x9e3779b97f4a7c15;
 #[lower::apply(wrapping)]
 fn coord_seed_legacy(x: i32, y: i32, z: i32) -> i32 {
     let seed = (x * 3_129_871) ^ (z * 116_129_781) ^ y;
-    (seed * seed * 42_317_861 + seed * 11) >> 16
-}
-
-#[inline(always)]
-#[lower::apply(wrapping)]
-fn coord_seed(x: i32, y: i32, z: i32) -> i64 {
-    let seed = ((x * 3_129_871) as i64) ^ ((z as i64) * 116_129_781) ^ (y as i64);
     (seed * seed * 42_317_861 + seed * 11) >> 16
 }
 
@@ -57,14 +57,6 @@ fn java_next_int(seed: i64, bound: u32) -> u32 {
 
 #[inline(always)]
 #[lower::apply(wrapping)]
-fn stafford_mix13(mut value: u64) -> u64 {
-    value = (value ^ (value >> 30)) * 0xbf58476d1ce4e5b9;
-    value = (value ^ (value >> 27)) * 0x94d049bb133111eb;
-    value ^ (value >> 31)
-}
-
-#[inline(always)]
-#[lower::apply(wrapping)]
 fn murmurhash3(seed: i64) -> i32 {
     let mut seed = seed as u64;
     seed ^= seed >> 33;
@@ -91,14 +83,14 @@ fn xoroshiro(seed: i64) -> i32 {
 /// Each algorithm is represented by a zero-sized type. Making the CPU scanner
 /// generic over this trait lets LLVM inline the selected algorithm rather than
 /// branching once for every filter sample.
-pub trait TextureSampler: Send + Sync {
+pub(crate) trait TextureSampler: Send + Sync {
     fn sample(x: i32, y: i32, z: i32, variants: u8) -> u8;
 }
 
 macro_rules! sampler {
     ($name:ident, $body:expr) => {
         #[derive(Clone, Copy, Debug)]
-        pub struct $name;
+        pub(crate) struct $name;
 
         impl TextureSampler for $name {
             #[inline(always)]
@@ -147,7 +139,7 @@ sampler!(Bedrock, |x, y, z, variants| {
 ///
 /// Scanners should dispatch once and use [`TextureSampler`] instead. This
 /// convenience function is useful for tests and non-hot-path callers.
-pub fn get_texture(algorithm: TextureAlgorithm, x: i32, y: i32, z: i32, variants: u8) -> u8 {
+pub(crate) fn get_texture(algorithm: TextureAlgorithm, x: i32, y: i32, z: i32, variants: u8) -> u8 {
     assert!(variants > 0, "variant count must be positive");
     match algorithm {
         TextureAlgorithm::Vanilla1 => Vanilla1::sample(x, y, z, variants),

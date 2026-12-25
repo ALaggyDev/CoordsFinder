@@ -1,0 +1,26 @@
+schema = 2
+
+[game]
+edition = "java"
+game_version = "1.21.11"
+texture_rule = "java/vanilla-v3"
+offset_rule = "java/block-offset-v1"
+
+[search]
+x_range = [-8, 9]
+y_range = [-4, 5]
+z_range = [-8, 9]
+headings = [0, 90, 180, 270]
+max_errors = 0
+
+[[faces]]
+pos = [0, 0, 0]
+block = "minecraft:netherrack"
+face = "up"
+turn = 0
+mirror = false
+
+[[offsets]]
+pos = [0, 0, 1]
+block = "minecraft:pointed_dripstone"
+codes = { x = 2, z = 10 }

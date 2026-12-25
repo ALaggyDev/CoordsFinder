@@ -3,7 +3,7 @@
 //! Plans split the X/Z search area into half-open tiles. Each tile is repeated
 //! for every requested direction; CPU and GPU backends consume the same plan.
 
-use crate::config::{ScanConfig, ScanOrder, TileSize};
+use crate::config::{IntRange, ScanOrder, SearchSettings, TileSize};
 use crate::types::Int3;
 
 /// A half-open 3D tile paired with one structure direction.
@@ -69,19 +69,36 @@ pub fn candidate_count(item: &WorkItem) -> (u64, bool) {
 ///
 /// Candidate totals saturate at [`u64::MAX`]. The iterator itself uses constant
 /// memory regardless of the number of work items.
-pub fn make_plan(config: &ScanConfig, tile_size: TileSize) -> Result<ScanPlan<'_>, String> {
+pub(crate) fn plan_search(
+    settings: &SearchSettings,
+    tile_size: TileSize,
+) -> Result<ScanPlan<'_>, String> {
+    build_plan(
+        [settings.x_range, settings.y_range, settings.z_range],
+        &settings.headings,
+        settings.order,
+        tile_size,
+    )
+}
+
+fn build_plan(
+    [x, y, z]: [IntRange; 3],
+    directions: &[i32],
+    scan_order: ScanOrder,
+    tile_size: TileSize,
+) -> Result<ScanPlan<'_>, String> {
     if tile_size.x <= 0 || tile_size.z <= 0 {
         return Err("tile dimensions must be positive".to_owned());
     }
-    let x_span = span(config.x_range.start, config.x_range.end);
-    let z_span = span(config.z_range.start, config.z_range.end);
+    let x_span = span(x.start, x.end);
+    let z_span = span(z.start, z.end);
     let tile_x = tile_size.x as u64;
     let tile_z = tile_size.z as u64;
     let x_tiles = x_span.div_ceil(tile_x);
     let z_tiles = z_span.div_ceil(tile_z);
     let work_count = x_tiles
         .checked_mul(z_tiles)
-        .and_then(|count| count.checked_mul(config.directions.len() as u64))
+        .and_then(|count| count.checked_mul(directions.len() as u64))
         .ok_or_else(|| "scan contains too many work items".to_owned())?;
     let total_items = usize::try_from(work_count)
         .map_err(|_| "scan contains too many work items for this build".to_owned())?;
@@ -99,25 +116,25 @@ pub fn make_plan(config: &ScanConfig, tile_size: TileSize) -> Result<ScanPlan<'_
     .unwrap_or(0);
     let dimensions = [
         x_span,
-        span(config.y_range.start, config.y_range.end),
+        span(y.start, y.end),
         z_span,
-        config.directions.len() as u64,
+        directions.len() as u64,
     ];
     let total_candidates = dimensions.into_iter().try_fold(1_u64, u64::checked_mul);
 
     Ok(ScanPlan {
-        x_start: config.x_range.start,
-        x_end: config.x_range.end,
-        y_start: config.y_range.start,
-        y_end: config.y_range.end,
-        z_start: config.z_range.start,
-        z_end: config.z_range.end,
+        x_start: x.start,
+        x_end: x.end,
+        y_start: y.start,
+        y_end: y.end,
+        z_start: z.start,
+        z_end: z.end,
         tile_x,
         tile_z,
         x_tiles,
         z_tiles,
-        directions: &config.directions,
-        scan_order: config.scan_order,
+        directions,
+        scan_order,
         center_x,
         center_z,
         max_radius,
@@ -128,6 +145,13 @@ pub fn make_plan(config: &ScanConfig, tile_size: TileSize) -> Result<ScanPlan<'_
 }
 
 impl<'a> ScanPlan<'a> {
+    pub(crate) fn y_range(&self) -> IntRange {
+        IntRange {
+            start: self.y_start,
+            end: self.y_end,
+        }
+    }
+
     /// Returns the total number of work items.
     pub fn total_items(&self) -> usize {
         self.total_items
@@ -290,35 +314,33 @@ impl ExactSizeIterator for WorkItems<'_, '_> {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{IntRange, ScanConfig};
-    use crate::types::{RotationInfo, TextureAlgorithm};
     use std::collections::HashSet;
 
-    fn config() -> ScanConfig {
-        ScanConfig {
-            algorithm: TextureAlgorithm::Vanilla3,
-            directions: vec![0, 90],
+    fn settings() -> SearchSettings {
+        SearchSettings {
+            order: ScanOrder::Linear,
+            headings: vec![0, 90],
             x_range: IntRange { start: -2, end: 3 },
             y_range: IntRange { start: 0, end: 1 },
             z_range: IntRange { start: -2, end: 3 },
             cpu_tile_size: TileSize { x: 1, z: 1 },
             gpu_tile_size: TileSize { x: 1, z: 1 },
-            filter: vec![RotationInfo::new(0, 0, 0, 0, false)],
-            ..ScanConfig::default()
+            max_errors: 0,
+            verbose: false,
         }
     }
 
     #[test]
     fn builds_linear_and_spiral_plans() {
-        let mut config = config();
-        config.scan_order = ScanOrder::Spiral;
-        let spiral = make_plan(&config, config.gpu_tile_size).unwrap();
+        let mut settings = settings();
+        settings.order = ScanOrder::Spiral;
+        let spiral = plan_search(&settings, settings.gpu_tile_size).unwrap();
         assert_eq!(spiral.total_items(), 50);
         let spiral_items: Vec<_> = spiral.iter().collect();
         assert_eq!((spiral_items[0].start.x, spiral_items[0].start.z), (0, 0));
         let first_ring: Vec<_> = spiral_items
             .iter()
-            .step_by(config.directions.len())
+            .step_by(settings.headings.len())
             .take(9)
             .map(|item| (item.start.x, item.start.z))
             .collect();
@@ -342,20 +364,20 @@ mod tests {
             .collect();
         assert_eq!(visited.len(), spiral_items.len());
 
-        config.scan_order = ScanOrder::Linear;
-        let linear = make_plan(&config, config.gpu_tile_size).unwrap();
+        settings.order = ScanOrder::Linear;
+        let linear = plan_search(&settings, settings.gpu_tile_size).unwrap();
         let first = linear.work_item(0).unwrap();
         assert_eq!((first.start.x, first.start.z), (-2, -2));
     }
 
     #[test]
     fn spiral_covers_narrow_rectangles() {
-        let mut config = config();
-        config.directions = vec![0];
-        config.scan_order = ScanOrder::Spiral;
-        config.x_range = IntRange { start: 0, end: 10 };
-        config.z_range = IntRange { start: -1, end: 1 };
-        let plan = make_plan(&config, TileSize { x: 3, z: 1 }).unwrap();
+        let mut settings = settings();
+        settings.headings = vec![0];
+        settings.order = ScanOrder::Spiral;
+        settings.x_range = IntRange { start: 0, end: 10 };
+        settings.z_range = IntRange { start: -1, end: 1 };
+        let plan = plan_search(&settings, TileSize { x: 3, z: 1 }).unwrap();
         assert_eq!(plan.total_items(), 8);
         let items: Vec<_> = plan.iter().collect();
         let visited: HashSet<_> = items
@@ -404,20 +426,20 @@ mod tests {
             tiles
         }
 
-        let mut config = config();
-        config.directions = vec![0];
-        config.scan_order = ScanOrder::Spiral;
+        let mut settings = settings();
+        settings.headings = vec![0];
+        settings.order = ScanOrder::Spiral;
         for x_tiles in 1..=9 {
             for z_tiles in 1..=9 {
-                config.x_range = IntRange {
+                settings.x_range = IntRange {
                     start: 0,
                     end: x_tiles,
                 };
-                config.z_range = IntRange {
+                settings.z_range = IntRange {
                     start: 0,
                     end: z_tiles,
                 };
-                let plan = make_plan(&config, TileSize { x: 1, z: 1 }).unwrap();
+                let plan = plan_search(&settings, TileSize { x: 1, z: 1 }).unwrap();
                 let actual: Vec<_> = plan
                     .iter()
                     .map(|item| (item.start.x, item.start.z))
@@ -425,8 +447,8 @@ mod tests {
                 let expected = reference(x_tiles.into(), z_tiles.into());
                 assert_eq!(actual, expected);
 
-                config.scan_order = ScanOrder::ReverseSpiral;
-                let reverse_plan = make_plan(&config, TileSize { x: 1, z: 1 }).unwrap();
+                settings.order = ScanOrder::ReverseSpiral;
+                let reverse_plan = plan_search(&settings, TileSize { x: 1, z: 1 }).unwrap();
                 let reverse_actual: Vec<_> = reverse_plan
                     .iter()
                     .map(|item| (item.start.x, item.start.z))
@@ -435,7 +457,7 @@ mod tests {
                     reverse_actual,
                     expected.into_iter().rev().collect::<Vec<_>>()
                 );
-                config.scan_order = ScanOrder::Spiral;
+                settings.order = ScanOrder::Spiral;
             }
         }
     }

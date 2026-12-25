@@ -1,10 +1,10 @@
 # CoordsFinder
 
-CoordsFinder is the fastest Minecraft texture rotation & block offset cracker for cracking coordinates from a screenshot!
+CoordsFinder finds Minecraft coordinates from block patterns observed in screenshots. Schema v2 combines face rotations, model offsets, and terrain gradients in one search.
 
 CoordsFinder is written in Rust and includes a portable multithreaded CPU backend and a [wgpu](https://wgpu.rs/) compute backend, so one build works across CPU-only systems, Vulkan, DirectX 12, and Metal.
 
-Update: (Web)CoordsFinder has a new search mode - Block offsets! Block offset searches use fanda857 and epic10l2's [fast bit lifting algorithm](./docs/fast_bit_lifting.rs), with support for dripstone clipping and optional texture rotations. The algorithm can find all matching coordinates in a 60 million block world in about 10 seconds!
+Exact Java offset searches use fanda857 and epic10l2's fast bit lifting algorithm, including partial axes and clipped pointed dripstone offsets. [Bit lifting reference](./docs/fast_bit_lifting.rs)
 
 Check out my video on YouTube!
 
@@ -48,10 +48,14 @@ The executable is `target/release/coordsfinder` (`coordsfinder.exe` on Windows).
 
 ## Run
 
-To run CoordsFinder, provide a search config file as the first argument:
+Pass a TOML, JSON, or legacy `.conf` config as the first argument. Running CoordsFinder from a terminal without arguments displays help. You can also pipe a config into CoordsFinder or pass `-` to read it from stdin.
 
 ```sh
-coordsfinder ./example.conf
+coordsfinder ./examples/v2.toml
+coordsfinder --validate ./examples/v2.toml
+coordsfinder --validate - < ./examples/v2.toml
+# In PowerShell
+# Get-Content -Raw ./examples/v2.toml | coordsfinder --validate -
 ```
 
 CLI options:
@@ -61,6 +65,8 @@ CLI options:
 -t, --threads <N>             Set the CPU worker count
 -e, --validate                Validate and summarize without scanning
 -o, --output <FILE>           Also append matches to FILE
+    --list-rules              List schema v2 rule IDs
+    --example                 Print a runnable schema v2 TOML config
 -h, --help                    Show all options
 -v, --version                 Show the version
 ```
@@ -71,16 +77,20 @@ For example, to select the CPU backend explicitly and use eight worker threads:
 coordsfinder --backend cpu --threads 8 ./example.conf
 ```
 
-Matches are written to standard output as they are found and repeated in a final coordinate summary when the scan finishes or is cancelled. Device information, progress, and completion status are written to standard error. Use `--output matches.txt` to also save each match once to a file; without it, the program warns that matches are only on standard output. Press Ctrl+C to stop; CPU workers poll between X/Z columns and the GPU backend stops after its active tile.
+Matches stream to stdout. Plans, device details, progress, and the final count go to stderr. Use `--output matches.txt` to append a copy of each match to a file. Press Ctrl+C to stop the search.
 
-## Search config
+## Schema v2
+
+V2 configs use named blocks, screenshot-local faces, and half-open search bounds. Java, Sodium, and Bedrock texture-only searches can use CPU or wgpu. OptiFine, Java offsets, and Java Overworld gradients use the CPU. See the field definitions, rule IDs, and examples in the [schema v2 guide](./docs/schema-v2.md). For development and future GUI integration, see the [codebase guide](./docs/codebase-guide.md).
+
+## Legacy `.conf` format
 
 An example search config is included in [`example.conf`](./example.conf). It is a simple INI-like file with the following sections:
 
 ```ini
 # Comments start with a hash. (#)
 
-algorithm = Vanilla-3             # Vanilla-1, Vanilla-2, Vanilla-3, Sodium-1, Sodium-2, Bedrock
+algorithm = Vanilla-3             # Vanilla-1, Vanilla-2, Vanilla-3, Sodium-1, Sodium-2
 scanOrder = spiral                # linear, spiral, reverse-spiral
 directions = [0]                  # 0, 90, 180, 270
 
@@ -108,13 +118,7 @@ More examples can be found in the [`examples`](./examples) folder.
 
 ### Algorithm
 
-Select the texture algorithm in the config. For Java Edition, use the tables
-below. For Bedrock Edition, set `algorithm = Bedrock`.
-
-Bedrock uses a 32-bit coordinate hash and returns rotations `0`–`3`. It supports
-ordinary four-way filter rows and all search directions on CPU and GPU.
-The Java-specific `side` and `netherrack-*` markers are rejected in Bedrock mode.
-The `[offsets]` algorithm remains Java-specific regardless of the texture mode.
+Use the tables below for Java Edition. Bedrock Edition inputs use `bedrock/isotropic-v1` in schema v2.
 
 | Minecraft version | Algorithm   |
 | ----------------- | ----------- |
