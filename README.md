@@ -80,7 +80,7 @@ An example search config is included in [`example.conf`](./example.conf). It is 
 ```ini
 # Comments start with a hash. (#)
 
-algorithm = Vanilla-3             # Vanilla-1, Vanilla-2, Vanilla-3, Sodium-1, Sodium-2
+algorithm = Vanilla-3             # Vanilla-1, Vanilla-2, Vanilla-3, Sodium-1, Sodium-2, Bedrock
 scanOrder = spiral                # linear, spiral, reverse-spiral
 directions = [0]                  # 0, 90, 180, 270
 
@@ -108,7 +108,13 @@ More examples can be found in the [`examples`](./examples) folder.
 
 ### Algorithm
 
-Select the texture algorithm in the config. If unsure, use `Vanilla-3` as a safe default.
+Select the texture algorithm in the config. For Java Edition, use the tables
+below. For Bedrock Edition, set `algorithm = Bedrock`.
+
+Bedrock uses a 32-bit coordinate hash and returns rotations `0`–`3`. It supports
+ordinary four-way filter rows and all search directions on CPU and GPU.
+The Java-specific `side` and `netherrack-*` markers are rejected in Bedrock mode.
+The `[offsets]` algorithm remains Java-specific regardless of the texture mode.
 
 | Minecraft version | Algorithm   |
 | ----------------- | ----------- |

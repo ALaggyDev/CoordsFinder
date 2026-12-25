@@ -15,6 +15,7 @@ pub enum TextureAlgorithm {
     Vanilla3,
     Sodium1,
     Sodium2,
+    Bedrock,
 }
 
 impl fmt::Display for TextureAlgorithm {
@@ -25,6 +26,7 @@ impl fmt::Display for TextureAlgorithm {
             Self::Vanilla3 => "Vanilla-3",
             Self::Sodium1 => "Sodium-1",
             Self::Sodium2 => "Sodium-2",
+            Self::Bedrock => "Bedrock",
         };
         output.write_str(name)
     }
@@ -40,6 +42,7 @@ impl FromStr for TextureAlgorithm {
             "vanilla-3" => Ok(Self::Vanilla3),
             "sodium-1" => Ok(Self::Sodium1),
             "sodium-2" => Ok(Self::Sodium2),
+            "bedrock" => Ok(Self::Bedrock),
             _ => Err(format!("unknown texture algorithm '{value}'")),
         }
     }

@@ -143,6 +143,11 @@ sample(4) == sample(16) >> 2
 This is why `visible_four_way` depends on `TextureAlgorithm`. Using `& 3` for
 Vanilla-3, or `>> 2` for the other algorithms, gives the wrong rotations.
 
+Bedrock returns one of four rotations directly, even for `sample(16)`. Its
+acceptance masks use only bits 0 through 3. The sampler and GPU shader use
+wrapping 32-bit arithmetic and swap rotations 2 and 3 with `rot ^ (rot >> 1)`.
+Bedrock rejects the Java-specific `side` and `netherrack-*` mappings.
+
 For a four-way row, the compiler sets the four bits that produce the requested
 variant. For a `side` row, it sets the eight bits whose four-way value has the
 requested low bit.

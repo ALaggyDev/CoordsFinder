@@ -413,6 +413,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn parses_bedrock_configuration() {
+        let config = parse(
+            "algorithm = bEdRoCk\nxRange = (-4, 4)\nyRange = (-2, 2)\nzRange = (-4, 4)\nerrorTolerance = 0\n[filter]\n0 0 0 | 3\n",
+            Path::new("bedrock.conf"),
+        )
+        .unwrap();
+        assert_eq!(config.algorithm, TextureAlgorithm::Bedrock);
+        assert_eq!(config.algorithm.to_string(), "Bedrock");
+    }
+
+    #[test]
     fn parses_existing_configuration() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let config = load(root.join("tests/modern.conf")).unwrap();

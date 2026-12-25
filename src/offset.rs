@@ -13,7 +13,7 @@ use std::thread;
 use crate::config::{IntRange, ScanConfig};
 use crate::cpu::count_mismatches;
 use crate::filter::{PreparedDirection, prepare_filters};
-use crate::texture::{Sodium1, Sodium2, TextureSampler, Vanilla1, Vanilla2, Vanilla3};
+use crate::texture::{Bedrock, Sodium1, Sodium2, TextureSampler, Vanilla1, Vanilla2, Vanilla3};
 use crate::types::{Match, TextureAlgorithm};
 
 const BASE: u32 = 1 << 16;
@@ -335,6 +335,7 @@ fn texture_mismatches(
         TextureAlgorithm::Vanilla3 => sample::<Vanilla3>(config, filter, x, y, z),
         TextureAlgorithm::Sodium1 => sample::<Sodium1>(config, filter, x, y, z),
         TextureAlgorithm::Sodium2 => sample::<Sodium2>(config, filter, x, y, z),
+        TextureAlgorithm::Bedrock => sample::<Bedrock>(config, filter, x, y, z),
     }
 }
 
@@ -459,6 +460,7 @@ mod tests {
             TextureAlgorithm::Vanilla3,
             TextureAlgorithm::Sodium1,
             TextureAlgorithm::Sodium2,
+            TextureAlgorithm::Bedrock,
         ] {
             let config = ScanConfig {
                 algorithm,
@@ -481,7 +483,7 @@ mod tests {
                         get_texture(algorithm, origin.0, 0, origin.1, 4),
                         false,
                     ),
-                    RotationInfo::new(1, 0, 0, 0, true),
+                    RotationInfo::new(1, 0, 0, 0, algorithm != TextureAlgorithm::Bedrock),
                 ],
                 offsets: vec![OffsetInfo {
                     // Offset positions deliberately exceed the texture int8 limits.

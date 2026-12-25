@@ -96,6 +96,12 @@ fn xoroshiro(seed_input: u64) -> i32 {
 
 fn texture_variant(x: i32, y: i32, z: i32) -> u32 {
     // Keep this mapping synchronized with TextureAlgorithm's repr in Rust.
+    if TEXTURE_ALGORITHM == 5u {
+        let seed = u32(z) * 0x6ebfff5u ^ u32(x) * 0x2fc20fu ^ u32(y);
+        let mixed = (seed * 0x285b825u + 11u) * seed;
+        let rotation = (mixed >> 24u) & 3u;
+        return rotation ^ (rotation >> 1u);
+    }
     if TEXTURE_ALGORITHM == 0u {
         return absolute_modulo_16(coord_seed_legacy(x, y, z));
     }

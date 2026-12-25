@@ -461,6 +461,7 @@ mod tests {
             TextureAlgorithm::Vanilla3,
             TextureAlgorithm::Sodium1,
             TextureAlgorithm::Sodium2,
+            TextureAlgorithm::Bedrock,
         ] {
             let mut config = ScanConfig {
                 algorithm,
@@ -477,7 +478,12 @@ mod tests {
                 eprintln!("skipping GPU test: no compatible adapter");
                 return;
             };
-            for coordinate in [(0, 0, 0), (4096, 0, 4096), (-1, 0, -3)] {
+            for coordinate in [
+                (0, 0, 0),
+                (4096, 0, 4096),
+                (-1, 0, -3),
+                (i32::MIN, 0, i32::MAX - 1),
+            ] {
                 config.x_range = IntRange {
                     start: coordinate.0,
                     end: coordinate.0 + 1,
@@ -599,5 +605,58 @@ mod tests {
             .unwrap();
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].x, coordinate);
+    }
+
+    #[test]
+    fn bedrock_gpu_matches_cpu_across_directions_and_tolerances() {
+        for tolerance in [0, 1] {
+            let config = ScanConfig {
+                algorithm: TextureAlgorithm::Bedrock,
+                directions: vec![0, 90, 180, 270],
+                x_range: IntRange { start: -8, end: 9 },
+                y_range: IntRange {
+                    start: -17,
+                    end: 18,
+                },
+                z_range: IntRange { start: -7, end: 8 },
+                error_tolerance: tolerance,
+                filter: vec![
+                    RotationInfo::new(0, 0, 0, 0, false),
+                    RotationInfo::new(1, -2, 3, 3, false),
+                    RotationInfo::new(-3, 1, -2, 2, false),
+                ],
+                ..ScanConfig::default()
+            };
+            let Ok(gpu) = GpuScanner::new(&config) else {
+                eprintln!("skipping GPU test: no compatible adapter");
+                return;
+            };
+            let plan = make_plan(&config, config.gpu_tile_size).unwrap();
+            let mut expected = Vec::new();
+            crate::cpu::CpuScanner::new(1)
+                .unwrap()
+                .scan(
+                    &config,
+                    &plan,
+                    |batch| expected.extend_from_slice(batch),
+                    |_, _| {},
+                    || false,
+                )
+                .unwrap();
+            let mut actual = Vec::new();
+            gpu.scan(
+                &config,
+                &plan,
+                |batch| actual.extend_from_slice(batch),
+                |_, _| {},
+                || false,
+            )
+            .unwrap();
+            let key = |m: &Match| (m.x, m.y, m.z, m.direction, m.mismatches);
+            actual.sort_unstable_by_key(key);
+            expected.sort_unstable_by_key(key);
+            assert!(!expected.is_empty());
+            assert_eq!(actual, expected, "tolerance {tolerance}");
+        }
     }
 }

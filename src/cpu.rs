@@ -12,7 +12,7 @@ use std::thread;
 use crate::config::ScanConfig;
 use crate::filter::prepare_filters;
 use crate::scan::{ScanPlan, WorkItem, candidate_count};
-use crate::texture::{Sodium1, Sodium2, TextureSampler, Vanilla1, Vanilla2, Vanilla3};
+use crate::texture::{Bedrock, Sodium1, Sodium2, TextureSampler, Vanilla1, Vanilla2, Vanilla3};
 use crate::types::{CompiledRotation, Match, TextureAlgorithm};
 
 // Deliver each match immediately so piping to another process does not delay it
@@ -68,6 +68,9 @@ impl CpuScanner {
             }
             TextureAlgorithm::Sodium2 => {
                 self.run_mode::<Sodium2>(config, plan, sink, progress, cancelled)
+            }
+            TextureAlgorithm::Bedrock => {
+                self.run_mode::<Bedrock>(config, plan, sink, progress, cancelled)
             }
         }
     }
@@ -229,6 +232,7 @@ mod tests {
             TextureAlgorithm::Vanilla3,
             TextureAlgorithm::Sodium1,
             TextureAlgorithm::Sodium2,
+            TextureAlgorithm::Bedrock,
         ] {
             let config = ScanConfig {
                 algorithm,

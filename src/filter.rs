@@ -108,7 +108,13 @@ fn visible_four_way(algorithm: TextureAlgorithm, index: u8) -> u8 {
 
 fn acceptance_mask(observation: RotationInfo, algorithm: TextureAlgorithm) -> u16 {
     let mut mask = 0_u16;
-    for index in 0..16_u8 {
+    // Bedrock returns a rotation directly, so only indices 0 through 3 exist.
+    let index_count = if algorithm == TextureAlgorithm::Bedrock {
+        4
+    } else {
+        16
+    };
+    for index in 0..index_count {
         let accepted = match observation.kind {
             RotationKind::StandardFourWay => {
                 visible_four_way(algorithm, index) == observation.rotation
@@ -216,6 +222,13 @@ pub fn prepare_filters(
     directions: &[i32],
     error_tolerance: i32,
 ) -> Result<PreparedFilters, String> {
+    if algorithm == TextureAlgorithm::Bedrock
+        && observations
+            .iter()
+            .any(|observation| observation.kind != RotationKind::StandardFourWay)
+    {
+        return Err("Bedrock supports ordinary four-way filters only; side and netherrack mappings are Java-specific".to_owned());
+    }
     let mut prepared = Vec::with_capacity(directions.len());
     let mut conflicts_by_direction = Vec::new();
     let mut viable_directions = 0;
@@ -269,6 +282,20 @@ mod tests {
     use crate::texture::get_texture;
 
     #[test]
+    fn bedrock_rejects_java_face_mappings() {
+        for observation in [
+            RotationInfo::new(0, 0, 0, 0, true),
+            RotationInfo::netherrack(0, 0, 0, 0, Face::Up),
+        ] {
+            assert!(
+                prepare_filters(&[observation], TextureAlgorithm::Bedrock, &[0], 0)
+                    .unwrap_err()
+                    .contains("four-way filters only")
+            );
+        }
+    }
+
+    #[test]
     fn legacy_masks_reproduce_bound_four_sampling() {
         for algorithm in [
             TextureAlgorithm::Vanilla1,
@@ -276,6 +303,7 @@ mod tests {
             TextureAlgorithm::Vanilla3,
             TextureAlgorithm::Sodium1,
             TextureAlgorithm::Sodium2,
+            TextureAlgorithm::Bedrock,
         ] {
             for x in -12..=12 {
                 for y in -3..=3 {
@@ -285,7 +313,9 @@ mod tests {
                     let full = RotationInfo::new(0, 0, 0, expected, false);
                     let side = RotationInfo::new(0, 0, 0, expected & 1, true);
                     assert_ne!(acceptance_mask(full, algorithm) & (1 << index), 0);
-                    assert_ne!(acceptance_mask(side, algorithm) & (1 << index), 0);
+                    if algorithm != TextureAlgorithm::Bedrock {
+                        assert_ne!(acceptance_mask(side, algorithm) & (1 << index), 0);
+                    }
                 }
             }
         }

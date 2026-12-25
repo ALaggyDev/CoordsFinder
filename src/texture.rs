@@ -1,7 +1,7 @@
 //! Minecraft texture variant algorithms.
 //!
 //! The structure follows TextureRotations' small Java implementations. Rust's
-//! explicit wrapping methods preserve Java's defined two's-complement overflow.
+//! explicit wrapping methods preserve the algorithms' two's-complement overflow.
 
 use crate::types::TextureAlgorithm;
 
@@ -131,6 +131,18 @@ sampler!(Sodium2, |x, y, z, variants| {
     absolute_modulo(xoroshiro(seed), variants)
 });
 
+sampler!(Bedrock, |x, y, z, variants| {
+    let seed = (z as u32).wrapping_mul(0x6ebfff5) ^ (x as u32).wrapping_mul(0x2fc20f) ^ y as u32;
+    let mixed = seed
+        .wrapping_mul(0x285b825)
+        .wrapping_add(11)
+        .wrapping_mul(seed);
+    let rotation = (mixed >> 24) & 3;
+    // Swap rotations 2 and 3 without branching. Bedrock has only four states,
+    // including when the scanner requests a 16-way index for its shared masks.
+    ((rotation ^ (rotation >> 1)) as u8) % variants
+});
+
 /// Samples an algorithm selected at runtime.
 ///
 /// Scanners should dispatch once and use [`TextureSampler`] instead. This
@@ -143,12 +155,61 @@ pub fn get_texture(algorithm: TextureAlgorithm, x: i32, y: i32, z: i32, variants
         TextureAlgorithm::Vanilla3 => Vanilla3::sample(x, y, z, variants),
         TextureAlgorithm::Sodium1 => Sodium1::sample(x, y, z, variants),
         TextureAlgorithm::Sodium2 => Sodium2::sample(x, y, z, variants),
+        TextureAlgorithm::Bedrock => Bedrock::sample(x, y, z, variants),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bedrock_matches_reference_vectors() {
+        for (x, y, z, expected) in [
+            (0, 0, 0, 0),
+            (1, 2, 3, 1),
+            (-1, -2, -3, 1),
+            (353, -60, -53, 3),
+            (-29_999_984, -64, 29_999_983, 0),
+            (29_999_999, 319, -29_999_999, 2),
+            (-538, 67, -575, 1),
+            (17, -4, -31, 1),
+            (i32::MIN, i32::MIN, i32::MIN, 0),
+            (i32::MAX, i32::MAX, i32::MAX, 3),
+            (i32::MAX, i32::MIN, -1, 1),
+            (i32::MIN, i32::MAX, 1, 1),
+        ] {
+            for variants in [4, 16] {
+                assert_eq!(
+                    Bedrock::sample(x, y, z, variants),
+                    expected,
+                    "({x}, {y}, {z})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn bedrock_matches_wide_arithmetic_reference() {
+        let mut state = 0x12345678_u32;
+        for _ in 0..10_000 {
+            let [x, y, z] = std::array::from_fn(|_| {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                state as i32
+            });
+            // Compute the supplied polynomial without overflow, then truncate.
+            let seed = (((z as u32 as u128) * 0x6ebfff5)
+                ^ ((x as u32 as u128) * 0x2fc20f)
+                ^ (y as u32 as u128))
+                & 0xffff_ffff;
+            let mixed = ((seed * 0x285b825 + 11) * seed) as u32;
+            let mut expected = ((mixed >> 24) & 3) as u8;
+            if expected & 2 != 0 {
+                expected ^= 1;
+            }
+            assert_eq!(Bedrock::sample(x, y, z, 4), expected);
+        }
+    }
 
     #[test]
     fn matches_texture_rotations_reference_vectors() {
