@@ -1,8 +1,8 @@
 //! OptiFine Natural Textures face hash and transform selection.
 
-use crate::types::{Face, Int3};
+use crate::types::Int3;
 
-use super::faces::Transform;
+use super::faces::{Face, Transform};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Natural {

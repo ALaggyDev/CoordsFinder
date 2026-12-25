@@ -2,4 +2,3 @@
 
 pub mod cpu;
 pub mod gpu;
-pub(crate) mod lifting;

@@ -3,14 +3,60 @@
 //! The structure follows TextureRotations' small Java implementations. Rust's
 //! explicit wrapping methods preserve the algorithms' two's-complement overflow.
 
+use std::fmt;
+use std::str::FromStr;
+
 use super::random::{coord_seed, stafford_mix13};
-use crate::types::TextureAlgorithm;
 
 pub(crate) mod constraints;
+mod cpu;
 pub(crate) mod faces;
+pub(crate) mod gpu;
 pub(crate) mod legacy;
 mod models;
 pub(crate) mod optifine;
+
+/// Texture randomization implementation to reproduce during a search.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub(crate) enum TextureAlgorithm {
+    Vanilla1,
+    Vanilla2,
+    Vanilla3,
+    Sodium1,
+    Sodium2,
+    Bedrock,
+}
+
+impl fmt::Display for TextureAlgorithm {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let name = match self {
+            Self::Vanilla1 => "Vanilla-1",
+            Self::Vanilla2 => "Vanilla-2",
+            Self::Vanilla3 => "Vanilla-3",
+            Self::Sodium1 => "Sodium-1",
+            Self::Sodium2 => "Sodium-2",
+            Self::Bedrock => "Bedrock",
+        };
+        output.write_str(name)
+    }
+}
+
+impl FromStr for TextureAlgorithm {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.to_ascii_lowercase().as_str() {
+            "vanilla-1" => Ok(Self::Vanilla1),
+            "vanilla-2" => Ok(Self::Vanilla2),
+            "vanilla-3" => Ok(Self::Vanilla3),
+            "sodium-1" => Ok(Self::Sodium1),
+            "sodium-2" => Ok(Self::Sodium2),
+            "bedrock" => Ok(Self::Bedrock),
+            _ => Err(format!("unknown texture algorithm '{value}'")),
+        }
+    }
+}
 
 const JAVA_MULTIPLIER: u64 = 0x5deece66d;
 const JAVA_MASK: u64 = (1 << 48) - 1;

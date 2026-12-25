@@ -2,20 +2,21 @@
 
 use std::{path::PathBuf, sync::Mutex};
 
-use crate::backend::{cpu::CpuScanner, gpu::GpuScanner, lifting};
-use crate::config::{Edition, SearchSettings, legacy::LegacyConfig};
+use crate::backend::{cpu::CpuScanner, gpu::GpuScanner};
+use crate::config::{Edition, SearchSettings};
+use crate::rules::offsets::lifting::LiftingPlan;
 use crate::rules::texture::{
-    constraints::{PreparedFilters, TextureScan},
+    constraints::{PreparedTextures, TextureScan},
     faces,
 };
 use crate::rules::{gradient, offsets};
-use crate::types::{Int3, Match, TextureAlgorithm};
+use crate::types::{Int3, Match};
 
-use observations::Combined;
+use combined::Combined;
 use plan::{ScanPlan, plan_search};
 
+mod combined;
 mod compile;
-mod observations;
 pub mod plan;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -42,18 +43,16 @@ pub struct SearchInfo {
     pub resolves_height: bool,
 }
 
+enum Checks {
+    Textures(PreparedTextures),
+    Combined(Combined),
+}
+
 enum Execution {
-    Textures {
-        algorithm: TextureAlgorithm,
-        filters: PreparedFilters,
-    },
-    LegacyOffsets {
-        config: LegacyConfig,
-        filters: PreparedFilters,
-    },
-    Combined {
-        rules: Combined,
-        lifted_offsets: Option<Vec<Vec<lifting::Constraint>>>,
+    Tiles(Checks),
+    Lifted {
+        offsets: LiftingPlan,
+        checks: Checks,
     },
 }
 
@@ -82,23 +81,20 @@ impl Search {
     }
 
     pub fn warning(&self) -> Option<String> {
-        match &self.execution {
-            Execution::Textures { filters, .. } | Execution::LegacyOffsets { filters, .. } => {
-                filters.warning()
-            }
-            Execution::Combined { .. } => None,
+        let checks = match &self.execution {
+            Execution::Tiles(checks) | Execution::Lifted { checks, .. } => checks,
+        };
+        match checks {
+            Checks::Textures(textures) => textures.filters.warning(),
+            Checks::Combined(_) => None,
         }
     }
 
     /// CPU bit lifting schedules X seed prefixes in place of spatial tiles.
     pub fn lift_work_items(&self) -> Option<usize> {
         match &self.execution {
-            Execution::LegacyOffsets { .. }
-            | Execution::Combined {
-                lifted_offsets: Some(_),
-                ..
-            } => Some(lifting::Columns::new(&self.settings).work_items()),
-            _ => None,
+            Execution::Lifted { offsets, .. } => Some(offsets.work_items()),
+            Execution::Tiles(_) => None,
         }
     }
 
@@ -114,11 +110,9 @@ impl Search {
 
     fn texture_scan(&self) -> Result<TextureScan<'_>, String> {
         match &self.execution {
-            Execution::Textures { algorithm, filters } => Ok(TextureScan {
-                algorithm: *algorithm,
-                max_errors: self.settings.max_errors,
-                filters,
-            }),
+            Execution::Tiles(Checks::Textures(textures)) => {
+                Ok(textures.with_budget(self.settings.max_errors))
+            }
             _ => Err("OptiFine, block offsets, and gradients require the CPU backend".to_owned()),
         }
     }
@@ -139,50 +133,32 @@ impl Search {
     ) -> Result<(), String> {
         let settings = &self.settings;
         match &self.execution {
-            Execution::LegacyOffsets { config, filters } => {
-                return lifting::scan_legacy(
-                    scanner.threads(),
-                    config,
-                    filters,
-                    sink,
-                    progress,
-                    cancelled,
-                );
-            }
-            Execution::Textures { .. } => scanner.scan_textures(
-                &self.cpu_plan()?,
-                self.texture_scan()?,
-                sink,
-                progress,
-                cancelled,
-            ),
-            Execution::Combined {
-                rules,
-                lifted_offsets: Some(offsets),
-            } => {
+            Execution::Tiles(Checks::Textures(textures)) => textures
+                .with_budget(settings.max_errors)
+                .scan_cpu(scanner, &self.cpu_plan()?, sink, progress, cancelled),
+            Execution::Lifted { offsets, checks } => {
                 let sink = Mutex::new(sink);
-                lifting::scan_columns(
-                    scanner.threads(),
-                    lifting::Columns::new(settings),
-                    offsets,
-                    &cancelled,
-                    progress,
-                    |x, z, index| {
-                        rules.scan_column(
-                            Int3 { x, y: 0, z },
-                            settings.y_range.start..settings.y_range.end,
-                            (index, settings.headings[index]),
+                offsets.scan_columns(scanner.threads(), &cancelled, progress, |x, z, index| {
+                    let origin = Int3 { x, y: 0, z };
+                    let heights = settings.y_range.start..settings.y_range.end;
+                    let heading = (index, settings.headings[index]);
+                    let mut emit = |found| sink.lock().unwrap()(&[found]);
+                    match checks {
+                        Checks::Textures(textures) => textures
+                            .with_budget(settings.max_errors)
+                            .scan_column(origin, heights, heading, &cancelled, &mut emit),
+                        Checks::Combined(rules) => rules.scan_column(
+                            origin,
+                            heights,
+                            heading,
                             settings.max_errors,
                             &cancelled,
-                            &mut |found| sink.lock().unwrap()(&[found]),
-                        );
-                    },
-                );
+                            &mut emit,
+                        ),
+                    }
+                });
             }
-            Execution::Combined {
-                rules,
-                lifted_offsets: None,
-            } => {
+            Execution::Tiles(Checks::Combined(rules)) => {
                 scanner.scan_tiles(
                     &self.cpu_plan()?,
                     sink,

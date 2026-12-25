@@ -1,19 +1,19 @@
 //! Positional surface gradients for the modern Java Overworld.
 
-use super::random::{coord_seed, stafford_mix13};
+use crate::rules::random::{coord_seed, stafford_mix13};
 use crate::types::Int3;
 
-pub(crate) const ID: &str = "java/overworld-v3";
+use super::ID;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Material {
+pub(super) enum Material {
     Bedrock,
     Deepslate,
     Stone,
 }
 
 impl Material {
-    pub(crate) fn parse(block: &str) -> Result<Self, String> {
+    pub(super) fn parse(block: &str) -> Result<Self, String> {
         match block {
             "minecraft:bedrock" => Ok(Self::Bedrock),
             "minecraft:deepslate" => Ok(Self::Deepslate),
@@ -64,13 +64,13 @@ impl Xoroshiro {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Overworld {
+pub(super) struct Overworld {
     bedrock: Xoroshiro,
     deepslate: Xoroshiro,
 }
 
 impl Overworld {
-    pub(crate) fn new(seed: i64) -> Self {
+    pub(super) fn new(seed: i64) -> Self {
         let low = seed as u64 ^ 0x6a09e667f3bcc909;
         let high = low.wrapping_add(0x9e3779b97f4a7c15);
         let root =
@@ -91,7 +91,7 @@ impl Overworld {
         }
     }
 
-    pub(crate) fn matches(self, pos: Int3, expected: Material) -> bool {
+    pub(super) fn matches(self, pos: Int3, expected: Material) -> bool {
         pos.y >= -64 && pos.y < 320 && self.material(pos) == expected
     }
 

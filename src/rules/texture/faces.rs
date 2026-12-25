@@ -1,9 +1,46 @@
 //! Compiles visible face transforms into masks over each texture rule's output.
 
-use super::models::{netherrack_turn, visible_four_way};
-use super::optifine::{natural_for_face, natural_transform, optifine_side};
-use crate::types::{Face, TextureAlgorithm};
+use std::collections::BTreeMap;
+
 use serde::Deserialize;
+
+use super::constraints::{CompiledRotation, PreparedDirection, PreparedFilters, PreparedTextures};
+use super::models::{netherrack_turn, visible_four_way};
+use super::optifine::{natural_for_face, natural_transform, optifine_index, optifine_side};
+use super::{TextureAlgorithm, get_texture};
+use crate::config::Edition;
+use crate::rules::HeadingChecks;
+use crate::types::Int3;
+
+/// One of Minecraft's six world-facing block faces.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[repr(u8)]
+pub(crate) enum Face {
+    Up,
+    Down,
+    North,
+    South,
+    East,
+    West,
+}
+
+impl Face {
+    /// Rotates a horizontal face clockwise around Y in world coordinates.
+    pub(crate) fn rotate_y(self, quarter_turns: u8) -> Self {
+        let mut face = self;
+        for _ in 0..quarter_turns % 4 {
+            face = match face {
+                Self::North => Self::East,
+                Self::East => Self::South,
+                Self::South => Self::West,
+                Self::West => Self::North,
+                vertical => vertical,
+            };
+        }
+        face
+    }
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -35,7 +72,7 @@ impl Rule {
         ("optifine/natural-v1", Self::Optifine),
     ];
 
-    pub(crate) fn parse(id: &str) -> Result<Self, String> {
+    fn parse(id: &str) -> Result<Self, String> {
         Self::IDS
             .iter()
             .find_map(|&(name, rule)| (name == id).then_some(rule))
@@ -51,8 +88,161 @@ pub(super) struct Transform {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Check {
-    Model(u16),
-    Optifine { side: i32, accepted: u8 },
+    Model {
+        algorithm: TextureAlgorithm,
+        accepted: u16,
+    },
+    Optifine {
+        side: i32,
+        accepted: u8,
+    },
+}
+
+impl Check {
+    pub(crate) fn matches(self, pos: Int3) -> bool {
+        match self {
+            Self::Model {
+                algorithm,
+                accepted,
+            } => {
+                let index = get_texture(algorithm, pos.x, pos.y, pos.z, 16);
+                accepted & (1 << index) != 0
+            }
+            Self::Optifine { side, accepted } => accepted & (1 << optifine_index(pos, side)) != 0,
+        }
+    }
+
+    fn merge(&mut self, other: Self) -> bool {
+        match (self, other) {
+            (
+                Self::Model { accepted, .. },
+                Self::Model {
+                    accepted: other, ..
+                },
+            ) => *accepted &= other,
+            (
+                Self::Optifine { side, accepted },
+                Self::Optifine {
+                    side: other_side,
+                    accepted: other,
+                },
+            ) if *side == other_side => *accepted &= other,
+            _ => return false,
+        }
+        true
+    }
+}
+
+pub(crate) enum Compiled {
+    Weighted(PreparedTextures),
+    Checks(HeadingChecks<Check>),
+}
+
+pub(crate) fn compile(
+    observations: &[FaceObservation],
+    edition: Edition,
+    selected: Option<&str>,
+    headings: &[i32],
+    texture_only: bool,
+) -> Result<Compiled, String> {
+    let rule = selected.map(Rule::parse).transpose()?;
+    if let Some(rule) = rule {
+        let bedrock = rule == Rule::Model(TextureAlgorithm::Bedrock);
+        if bedrock != (edition == Edition::Bedrock) {
+            return Err(format!(
+                "texture rule '{}' is unavailable for {edition} Edition",
+                selected.unwrap_or_default()
+            ));
+        }
+    }
+    if observations.is_empty() {
+        return Ok(Compiled::Checks(vec![Vec::new(); headings.len()]));
+    }
+    let rule = rule.ok_or("game.texture_rule is required for face observations")?;
+    let checks = headings
+        .iter()
+        .map(|&heading| {
+            let mut blocks: BTreeMap<Int3, Vec<Check>> = BTreeMap::new();
+            for (index, observation) in observations.iter().enumerate() {
+                let check = compile_face(rule, observation, heading)
+                    .map_err(|error| format!("faces[{index}]: {error}"))?;
+                let position = Int3::from(observation.pos).rotate_y(heading);
+                let checks = blocks.entry(position).or_default();
+                if !checks.iter_mut().any(|existing| existing.merge(check)) {
+                    checks.push(check);
+                }
+            }
+            Ok(blocks
+                .into_iter()
+                .flat_map(|(position, checks)| {
+                    checks.into_iter().map(move |check| (position, check))
+                })
+                .collect())
+        })
+        .collect::<Result<HeadingChecks<Check>, String>>()?;
+
+    match rule {
+        Rule::Model(algorithm) if texture_only => Ok(Compiled::Weighted(weighted_search(
+            algorithm, headings, checks,
+        ))),
+        _ => Ok(Compiled::Checks(checks)),
+    }
+}
+
+fn weighted_search(
+    algorithm: TextureAlgorithm,
+    headings: &[i32],
+    checks: HeadingChecks<Check>,
+) -> PreparedTextures {
+    let full_mask = if algorithm == TextureAlgorithm::Bedrock {
+        0xf
+    } else {
+        u16::MAX
+    };
+    let mut conflicts_by_direction = Vec::new();
+    let directions = headings
+        .iter()
+        .zip(checks)
+        .map(|(&heading, checks)| {
+            let mut constraints = Vec::new();
+            let mut conflicts = Vec::new();
+            for (position, check) in checks {
+                let Check::Model {
+                    accepted: accepted_indices,
+                    ..
+                } = check
+                else {
+                    unreachable!("weighted faces compile into model masks");
+                };
+                match accepted_indices {
+                    0 => conflicts.push(position),
+                    mask if mask == full_mask => {}
+                    _ => constraints.push(CompiledRotation {
+                        x: position.x,
+                        y: position.y,
+                        z: position.z,
+                        accepted_indices,
+                    }),
+                }
+            }
+            let forced_errors = conflicts.len() as i32;
+            if !conflicts.is_empty() {
+                conflicts_by_direction.push((heading, conflicts));
+            }
+            constraints.sort_by_key(|item| item.accepted_indices.count_ones());
+            PreparedDirection {
+                constraints,
+                forced_errors,
+            }
+        })
+        .collect();
+    PreparedTextures {
+        algorithm,
+        filters: PreparedFilters {
+            directions,
+            conflicts_by_direction,
+        },
+    }
 }
 
 fn quarter_turns(degrees: u16) -> Result<u8, String> {
@@ -70,7 +260,7 @@ fn vertical_turn(face: Face, turns: u8) -> u8 {
     }
 }
 
-pub(crate) fn compile(
+fn compile_face(
     rule: Rule,
     observation: &FaceObservation,
     direction: i32,
@@ -112,7 +302,10 @@ pub(crate) fn compile(
                     mask |= 1 << index;
                 }
             }
-            Ok(Check::Model(mask))
+            Ok(Check::Model {
+                algorithm,
+                accepted: mask,
+            })
         }
     }
 }

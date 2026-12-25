@@ -5,18 +5,15 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use super::observations::Combined;
-use super::{Execution, InputFormat, Search, SearchInfo, observations};
-use crate::backend::lifting;
+use super::combined::Combined;
+use super::{Checks, Execution, InputFormat, Search, SearchInfo};
 use crate::config::{
     Edition, IntRange, SearchSettings, TileSize,
     legacy::{self, LegacyConfig},
     schema_v2,
 };
-use crate::rules::texture::faces;
-use crate::rules::texture::legacy::prepare_filters;
+use crate::rules::texture::{constraints::PreparedTextures, faces, legacy::prepare_filters};
 use crate::rules::{gradient, offsets};
-use crate::types::TextureAlgorithm;
 
 impl Search {
     pub fn load(path: impl AsRef<Path>) -> Result<Self, String> {
@@ -62,13 +59,15 @@ impl Search {
             gradient_observations: 0,
             resolves_height,
         };
+        let checks = Checks::Textures(PreparedTextures {
+            algorithm: config.algorithm,
+            filters,
+        });
         let execution = if config.offsets.is_empty() {
-            Execution::Textures {
-                algorithm: config.algorithm,
-                filters,
-            }
+            Execution::Tiles(checks)
         } else {
-            Execution::LegacyOffsets { config, filters }
+            let offsets = offsets::lifting::LiftingPlan::new(&settings, &config.offsets)?;
+            Execution::Lifted { offsets, checks }
         };
         Ok(Self {
             settings,
@@ -119,18 +118,11 @@ impl Search {
         if faces.is_empty() && offsets.is_empty() && gradients.is_empty() {
             return Err("add at least one face, offset, or gradient observation".to_owned());
         }
+        if game.game_version.trim().is_empty() {
+            return Err("game.game_version must not be empty".to_owned());
+        }
         let resolves_height = !faces.is_empty() || !gradients.is_empty();
-        let (texture, gradient) = rules_for(
-            game,
-            !faces.is_empty(),
-            !offsets.is_empty(),
-            !gradients.is_empty(),
-        )?;
-        let observation_offsets = observations::observations(&document)?;
-        let algorithm = match texture {
-            Some(faces::Rule::Model(algorithm)) => algorithm,
-            _ => TextureAlgorithm::Vanilla3,
-        };
+        document.validate_blocks()?;
         let mut settings = SearchSettings {
             order: search.order,
             headings: search.headings.clone(),
@@ -159,33 +151,38 @@ impl Search {
             settings.gpu_tile_size = tile_size("gpu_tile_size", x, z)?;
         }
 
-        let rules = Combined::compile(
-            &document,
-            texture,
-            &observation_offsets,
-            gradient,
-            algorithm,
+        let faces_plan = faces::compile(
+            faces,
+            game.edition,
+            game.texture_rule.as_deref(),
+            &settings.headings,
+            offsets.is_empty() && gradients.is_empty(),
         )?;
-        let execution = if matches!(texture, Some(faces::Rule::Model(_)))
-            && offsets.is_empty()
-            && gradients.is_empty()
-        {
-            Execution::Textures {
-                algorithm,
-                filters: rules.texture_filters(&settings.headings),
-            }
-        } else {
-            let lifted_offsets = if !offsets.is_empty() && search.max_errors == 0 {
-                // Lifting needs exact constraints and a bounded X/Z range. The
-                // tile evaluator also supports wider ranges and error budgets.
-                lifting::prepare_offsets(lifting::Columns::new(&settings), &observation_offsets)
-                    .ok()
-            } else {
-                None
-            };
-            Execution::Combined {
-                rules,
-                lifted_offsets,
+        let offsets_plan = offsets::compile(
+            offsets,
+            game.edition,
+            game.offset_rule.as_deref(),
+            &settings,
+        )?;
+        let gradient_checks = gradient::compile(
+            gradients,
+            game.edition,
+            game.gradient_rule.as_deref(),
+            game.world_seed,
+            &settings.headings,
+        )?;
+        let execution = match faces_plan {
+            faces::Compiled::Weighted(textures) => Execution::Tiles(Checks::Textures(textures)),
+            faces::Compiled::Checks(face_checks) => {
+                let checks = Checks::Combined(Combined::new(
+                    face_checks,
+                    offsets_plan.checks,
+                    gradient_checks,
+                ));
+                match offsets_plan.lifting {
+                    Some(offsets) => Execution::Lifted { offsets, checks },
+                    None => Execution::Tiles(checks),
+                }
             }
         };
         let info = SearchInfo {
@@ -239,76 +236,6 @@ fn detect_format(text: &str, source: &Path) -> InputFormat {
         InputFormat::Toml
     } else {
         InputFormat::Legacy
-    }
-}
-
-fn rules_for(
-    game: &schema_v2::Game,
-    faces: bool,
-    offsets: bool,
-    gradients: bool,
-) -> Result<(Option<faces::Rule>, Option<gradient::Overworld>), String> {
-    if game.game_version.trim().is_empty() {
-        return Err("game.game_version must not be empty".to_owned());
-    }
-    let texture = game
-        .texture_rule
-        .as_deref()
-        .map(faces::Rule::parse)
-        .transpose()?;
-    if faces && texture.is_none() {
-        return Err("game.texture_rule is required for face observations".to_owned());
-    }
-    if let Some(rule) = texture {
-        let bedrock = rule == faces::Rule::Model(TextureAlgorithm::Bedrock);
-        if bedrock != (game.edition == Edition::Bedrock) {
-            return Err(format!(
-                "texture rule '{}' is unavailable for {} Edition",
-                game.texture_rule.as_deref().unwrap(),
-                game.edition
-            ));
-        }
-    }
-    validate_rule(
-        game.offset_rule.as_deref(),
-        offsets::ID,
-        "offset",
-        offsets,
-        game.edition,
-    )?;
-    validate_rule(
-        game.gradient_rule.as_deref(),
-        gradient::ID,
-        "gradient",
-        gradients,
-        game.edition,
-    )?;
-    let gradient = if gradients {
-        let seed = game
-            .world_seed
-            .ok_or("game.world_seed is required for Java Overworld gradients")?;
-        Some(gradient::Overworld::new(seed))
-    } else {
-        None
-    };
-    Ok((texture, gradient))
-}
-
-fn validate_rule(
-    id: Option<&str>,
-    supported: &str,
-    kind: &str,
-    has_observations: bool,
-    edition: Edition,
-) -> Result<(), String> {
-    match id {
-        Some(id) if id != supported || edition != Edition::Java => Err(format!(
-            "{kind} rule '{id}' is unavailable for {edition} Edition"
-        )),
-        None if has_observations => Err(format!(
-            "game.{kind}_rule is required for {kind} observations"
-        )),
-        _ => Ok(()),
     }
 }
 

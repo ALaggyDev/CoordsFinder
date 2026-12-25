@@ -1,11 +1,100 @@
-//! Java block displacement seed, axis codes, and heading transforms.
+//! Compiles and searches block displacement observations.
 
 use std::collections::HashMap;
 use std::ops::Range;
 
-use crate::types::{Int3, OffsetInfo};
+use serde::Deserialize;
+
+use crate::config::{Edition, SearchSettings};
+use crate::types::Int3;
+
+use super::{HeadingChecks, validate_java_rule};
+
+pub(crate) mod legacy;
+pub(crate) mod lifting;
 
 pub(crate) const ID: &str = "java/block-offset-v1";
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Observation {
+    pub pos: [i32; 3],
+    pub block: String,
+    pub codes: Codes,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Codes {
+    pub x: Option<u8>,
+    pub y: Option<u8>,
+    pub z: Option<u8>,
+}
+
+/// Visible block displacement, expressed as seed nibbles (0..=15).
+/// `None` leaves an axis unknown; Y is always sampled at world Y=0.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct OffsetInfo {
+    pub position: Int3,
+    pub nibbles: [Option<u8>; 3],
+    pub dripstone: bool,
+}
+
+pub(crate) struct Compiled {
+    pub checks: HeadingChecks<OffsetCheck>,
+    pub lifting: Option<lifting::LiftingPlan>,
+}
+
+pub(crate) fn compile(
+    observations: &[Observation],
+    edition: Edition,
+    rule: Option<&str>,
+    settings: &SearchSettings,
+) -> Result<Compiled, String> {
+    validate_java_rule(rule, ID, "offset", !observations.is_empty(), edition)?;
+    let offsets: Vec<_> = observations
+        .iter()
+        .map(|observation| OffsetInfo {
+            position: observation.pos.into(),
+            nibbles: [
+                observation.codes.x,
+                observation.codes.y,
+                observation.codes.z,
+            ],
+            dripstone: matches!(
+                observation.block.as_str(),
+                "minecraft:pointed_dripstone" | "minecraft:sulfur_spikes"
+            ),
+        })
+        .collect();
+    let checks = offsets
+        .iter()
+        .enumerate()
+        .map(|(index, offset)| {
+            let check =
+                OffsetCheck::new(offset).map_err(|error| format!("offsets[{index}]: {error}"))?;
+            Ok((offset.position, check))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+
+    let lifting = if !observations.is_empty() && settings.max_errors == 0 {
+        // The point evaluator also works outside lifting bounds or with conflicting observations.
+        lifting::LiftingPlan::new(settings, &offsets).ok()
+    } else {
+        None
+    };
+    let checks = settings
+        .headings
+        .iter()
+        .map(|&heading| {
+            checks
+                .iter()
+                .map(|&(position, check)| (position.rotate_y(heading), check.rotate(heading)))
+                .collect()
+        })
+        .collect();
+    Ok(Compiled { checks, lifting })
+}
 
 pub(crate) struct ColumnOffset {
     pub(crate) x: i32,

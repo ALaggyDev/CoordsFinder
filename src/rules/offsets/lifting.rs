@@ -9,49 +9,24 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
-use super::cpu::count_mismatches;
-use crate::config::{IntRange, SearchSettings, legacy::LegacyConfig};
-use crate::rules::offsets::{ColumnOffset, coordinate_seed, merge_columns, validate_world_bounds};
-use crate::rules::texture::constraints::{PreparedDirection, PreparedFilters};
-use crate::rules::texture::{
-    Bedrock, Sodium1, Sodium2, TextureSampler, Vanilla1, Vanilla2, Vanilla3,
-};
-use crate::types::{Match, OffsetInfo, TextureAlgorithm, rotate_xz};
+use crate::config::{IntRange, SearchSettings};
+use crate::types::rotate_xz;
+
+use super::{ColumnOffset, OffsetInfo, coordinate_seed, merge_columns, validate_world_bounds};
 
 const BASE: u32 = 1 << 16;
 
-#[derive(Clone, Copy)]
-pub(crate) struct Columns<'a> {
+/// An exact-offset traversal over X/Z columns for each requested heading.
+#[derive(Debug)]
+pub(crate) struct LiftingPlan {
     x: IntRange,
     z: IntRange,
-    headings: &'a [i32],
-}
-
-impl<'a> Columns<'a> {
-    pub(crate) fn new(settings: &'a SearchSettings) -> Self {
-        Self {
-            x: settings.x_range,
-            z: settings.z_range,
-            headings: &settings.headings,
-        }
-    }
-
-    fn legacy(config: &'a LegacyConfig) -> Self {
-        Self {
-            x: config.x_range,
-            z: config.z_range,
-            headings: &config.directions,
-        }
-    }
-
-    pub(crate) fn work_items(self) -> usize {
-        root_count(self.x) * self.headings.len()
-    }
+    headings: Vec<Vec<Constraint>>,
 }
 
 /// Allowed low nibble prefixes for each number of known bits (0 through 4).
 #[derive(Clone, Debug)]
-pub(crate) struct Constraint {
+struct Constraint {
     dx: u32,
     dz: u32,
     possible: [[u16; 5]; 3],
@@ -69,40 +44,40 @@ fn prefixes(accepted: u16) -> [u16; 5] {
     })
 }
 
-/// Combines observations at the same X/Z, including different block heights.
-fn prepare(config: &LegacyConfig) -> Result<Vec<Vec<Constraint>>, String> {
-    prepare_offsets(Columns::legacy(config), &config.offsets)
-}
+impl LiftingPlan {
+    pub(crate) fn new(
+        settings: &SearchSettings,
+        observations: &[OffsetInfo],
+    ) -> Result<Self, String> {
+        let (x, z) = (settings.x_range, settings.z_range);
+        validate_world_bounds([x.start..x.end, z.start..z.end])?;
+        let mut groups = merge_columns(observations)?;
+        // Check the most restrictive early nibble first, independent of hash order.
+        groups.sort_unstable_by_key(|group| (group.check.0.map(u16::count_ones), group.x, group.z));
+        let headings = settings
+            .headings
+            .iter()
+            .map(|&heading| {
+                groups
+                    .iter()
+                    .map(|&ColumnOffset { x, z, check }| {
+                        // Negation mirrors displacement, so nibble n becomes 15-n.
+                        let (dx, dz) = rotate_xz(x, z, heading);
+                        Constraint {
+                            dx: dx as u32,
+                            dz: dz as u32,
+                            possible: check.rotate(heading).0.map(prefixes),
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
+        Ok(Self { x, z, headings })
+    }
 
-pub(crate) fn prepare_offsets(
-    columns: Columns<'_>,
-    observations: &[OffsetInfo],
-) -> Result<Vec<Vec<Constraint>>, String> {
-    validate_world_bounds([
-        columns.x.start..columns.x.end,
-        columns.z.start..columns.z.end,
-    ])?;
-    let mut groups = merge_columns(observations)?;
-    // Check the most restrictive early nibble first, independent of hash order.
-    groups.sort_unstable_by_key(|group| (group.check.0.map(u16::count_ones), group.x, group.z));
-    Ok(columns
-        .headings
-        .iter()
-        .map(|direction| {
-            groups
-                .iter()
-                .map(|&ColumnOffset { x, z, check }| {
-                    // Negation mirrors displacement, so nibble n becomes 15-n.
-                    let (dx, dz) = rotate_xz(x, z, *direction);
-                    Constraint {
-                        dx: dx as u32,
-                        dz: dz as u32,
-                        possible: check.rotate(*direction).0.map(prefixes),
-                    }
-                })
-                .collect()
-        })
-        .collect())
+    pub(crate) fn work_items(&self) -> usize {
+        root_count(self.x) * self.headings.len()
+    }
 }
 
 impl Constraint {
@@ -139,7 +114,7 @@ fn lift(
     x: u32,
     z: u32,
     bits: u32,
-    columns: Columns<'_>,
+    plan: &LiftingPlan,
     constraints: &[Constraint],
     cancelled: &impl Fn() -> bool,
     found: &mut impl FnMut(i32, i32),
@@ -172,8 +147,8 @@ fn lift(
         }
         let next_x = x | ((option & 1) << bits);
         let next_z = z | ((option >> 1) << bits);
-        if in_bounds(next_x, bits + 1, columns.x)
-            && in_bounds(next_z, bits + 1, columns.z)
+        if in_bounds(next_x, bits + 1, plan.x)
+            && in_bounds(next_z, bits + 1, plan.z)
             && constraints
                 .iter()
                 .all(|c| c.accepts(c.seed(next_x, next_z), bits + 1))
@@ -182,7 +157,7 @@ fn lift(
                 next_x,
                 next_z,
                 bits + 1,
-                columns,
+                plan,
                 constraints,
                 cancelled,
                 found,
@@ -191,136 +166,56 @@ fn lift(
     }
 }
 
-/// Runs a CPU lifting search. Progress counts completed low-16-bit X/Z roots;
-/// offset observations are exact, while errorTolerance applies to textures.
-pub(crate) fn scan_legacy(
-    threads: usize,
-    config: &LegacyConfig,
-    filters: &PreparedFilters,
-    sink: impl FnMut(&[Match]) + Send,
-    progress: impl FnMut(u64, usize) + Send,
-    cancelled: impl Fn() -> bool + Sync,
-) -> Result<(), String> {
-    if threads == 0 || config.offsets.is_empty() {
-        return Err("offset search requires observations and a positive thread count".to_owned());
-    }
-    let offsets = prepare(config)?;
-    let sink = Mutex::new(sink);
-    scan_columns(
-        threads,
-        Columns::legacy(config),
-        &offsets,
-        &cancelled,
-        progress,
-        |x, z, direction| {
-            let texture = &filters.directions[direction];
-            let y_range = if config.filter.is_empty() {
-                0..1
-            } else {
-                config.y_range.start..config.y_range.end
-            };
-            for y in y_range {
-                if cancelled() {
-                    break;
-                }
-                let mismatches = texture_mismatches(config, texture, x, y, z);
-                if mismatches <= config.error_tolerance {
-                    sink.lock().unwrap()(&[Match {
-                        x,
-                        y,
-                        z,
-                        mismatches,
-                        direction: config.directions[direction],
-                    }]);
-                }
-            }
-        },
-    );
-    Ok(())
-}
-
-pub(crate) fn scan_columns(
-    threads: usize,
-    columns: Columns<'_>,
-    offsets: &[Vec<Constraint>],
-    cancelled: &(impl Fn() -> bool + Sync),
-    progress: impl FnMut(u64, usize) + Send,
-    visit: impl Fn(i32, i32, usize) + Sync,
-) {
-    let progress = Mutex::new(progress);
-    let next = AtomicUsize::new(0);
-    let completed = AtomicUsize::new(0);
-    let x_count = root_count(columns.x);
-    let z_count = root_count(columns.z);
-    let total = columns.work_items();
-    thread::scope(|scope| {
-        for _ in 0..threads.min(total) {
-            scope.spawn(|| {
-                while !cancelled() {
-                    let item = next.fetch_add(1, Ordering::Relaxed);
-                    if item >= total {
-                        break;
-                    }
-                    let direction = item / x_count;
-                    let x =
-                        (columns.x.start as u32).wrapping_add((item % x_count) as u32) & (BASE - 1);
-                    for ordinal in 0..z_count {
+impl LiftingPlan {
+    pub(crate) fn scan_columns(
+        &self,
+        threads: usize,
+        cancelled: &(impl Fn() -> bool + Sync),
+        progress: impl FnMut(u64, usize) + Send,
+        visit: impl Fn(i32, i32, usize) + Sync,
+    ) {
+        let progress = Mutex::new(progress);
+        let next = AtomicUsize::new(0);
+        let completed = AtomicUsize::new(0);
+        let x_count = root_count(self.x);
+        let z_count = root_count(self.z);
+        let total = self.work_items();
+        thread::scope(|scope| {
+            for _ in 0..threads.min(total) {
+                scope.spawn(|| {
+                    while !cancelled() {
+                        let item = next.fetch_add(1, Ordering::Relaxed);
+                        if item >= total {
+                            break;
+                        }
+                        let direction = item / x_count;
+                        let x = (self.x.start as u32).wrapping_add((item % x_count) as u32)
+                            & (BASE - 1);
+                        for ordinal in 0..z_count {
+                            if cancelled() {
+                                break;
+                            }
+                            let z = (self.z.start as u32).wrapping_add(ordinal as u32) & (BASE - 1);
+                            lift(
+                                x,
+                                z,
+                                16,
+                                self,
+                                &self.headings[direction],
+                                cancelled,
+                                &mut |x, z| visit(x, z, direction),
+                            );
+                        }
                         if cancelled() {
                             break;
                         }
-                        let z = (columns.z.start as u32).wrapping_add(ordinal as u32) & (BASE - 1);
-                        lift(
-                            x,
-                            z,
-                            16,
-                            columns,
-                            &offsets[direction],
-                            cancelled,
-                            &mut |x, z| visit(x, z, direction),
-                        );
+                        let mut progress = progress.lock().unwrap();
+                        let done = completed.fetch_add(1, Ordering::Relaxed) + 1;
+                        progress(done as u64 * z_count as u64, done);
                     }
-                    if cancelled() {
-                        break;
-                    }
-                    let mut progress = progress.lock().unwrap();
-                    let done = completed.fetch_add(1, Ordering::Relaxed) + 1;
-                    progress(done as u64 * z_count as u64, done);
-                }
-            });
-        }
-    });
-}
-
-fn texture_mismatches(
-    config: &LegacyConfig,
-    filter: &PreparedDirection,
-    x: i32,
-    y: i32,
-    z: i32,
-) -> i32 {
-    fn sample<A: TextureSampler>(
-        config: &LegacyConfig,
-        filter: &PreparedDirection,
-        x: i32,
-        y: i32,
-        z: i32,
-    ) -> i32 {
-        count_mismatches::<A>(
-            x,
-            y,
-            z,
-            &filter.constraints,
-            filter.forced_errors,
-            config.error_tolerance,
-        )
-    }
-    match config.algorithm {
-        TextureAlgorithm::Vanilla1 => sample::<Vanilla1>(config, filter, x, y, z),
-        TextureAlgorithm::Vanilla2 => sample::<Vanilla2>(config, filter, x, y, z),
-        TextureAlgorithm::Vanilla3 => sample::<Vanilla3>(config, filter, x, y, z),
-        TextureAlgorithm::Sodium1 => sample::<Sodium1>(config, filter, x, y, z),
-        TextureAlgorithm::Sodium2 => sample::<Sodium2>(config, filter, x, y, z),
-        TextureAlgorithm::Bedrock => sample::<Bedrock>(config, filter, x, y, z),
+                });
+            }
+        });
     }
 }
 
@@ -328,10 +223,11 @@ fn texture_mismatches(
 mod tests {
     use super::*;
     use crate::backend::cpu::CpuScanner;
-    use crate::rules::texture::get_texture;
-    use crate::rules::texture::legacy::prepare_filters;
+    use crate::config::legacy::LegacyConfig;
+    use crate::rules::texture::legacy::{RotationInfo, prepare_filters};
+    use crate::rules::texture::{TextureAlgorithm, get_texture};
     use crate::search::Search;
-    use crate::types::{Int3, OffsetInfo, RotationInfo};
+    use crate::types::{Int3, Match};
 
     // Independent Java-style 64-bit coordinate hash; offset nibbles are the
     // low 12 bits after the signed shift. The actual block height is ignored.
@@ -343,6 +239,10 @@ mod tests {
             .wrapping_add(seed.wrapping_mul(11))
             >> 16;
         std::array::from_fn(|axis| ((seed >> (axis * 4)) & 15) as u8)
+    }
+
+    fn prepare(config: &LegacyConfig) -> Result<Vec<Vec<Constraint>>, String> {
+        Ok(LiftingPlan::new(&SearchSettings::from(config), &config.offsets)?.headings)
     }
 
     fn collect(config: &LegacyConfig, threads: usize) -> Vec<Match> {
@@ -477,8 +377,22 @@ mod tests {
                             continue;
                         }
                         for y in config.y_range.start..config.y_range.end {
-                            let mismatches =
-                                texture_mismatches(&config, &textures.directions[index], x, y, z);
+                            let filter = &textures.directions[index];
+                            let mismatches = filter.forced_errors
+                                + filter
+                                    .constraints
+                                    .iter()
+                                    .filter(|sample| {
+                                        let variant = get_texture(
+                                            algorithm,
+                                            x.wrapping_add(sample.x),
+                                            y.wrapping_add(sample.y),
+                                            z.wrapping_add(sample.z),
+                                            16,
+                                        );
+                                        sample.accepted_indices & (1 << variant) == 0
+                                    })
+                                    .count() as i32;
                             if mismatches <= config.error_tolerance {
                                 expected.push(Match {
                                     x,

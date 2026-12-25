@@ -1,6 +1,6 @@
 # CoordsFinder codebase guide
 
-CoordsFinder compiles screenshot observations into a search over coordinates and headings. It keeps input formats, Minecraft rules, search planning, compute execution, and the CLI in separate modules.
+CoordsFinder compiles screenshot observations into a search over coordinates and headings. Each rule directory owns its observation types, compiler, and matching code. The search coordinator builds jobs from rule outputs and combines their results.
 
 ```text
 src/
@@ -9,24 +9,30 @@ src/
     schema_v2.rs              Serde TOML and JSON input types
     mod.rs                    Shared ranges and search settings
   rules/
+    gradient/
+      mod.rs                  Gradient input, rule validation, and compiled checks
+      overworld.rs            Seed streams and Overworld material evaluation
+    offsets/
+      mod.rs                  Offset input, code masks, and matching
+      lifting.rs              Exact offset compilation and column traversal
+      legacy.rs               Legacy offset rows
     texture/
       mod.rs                  Vanilla, Sodium, and Bedrock samplers
       models.rs               Weighted model orientation tables
-      faces.rs                V2 face and model acceptance masks
+      faces.rs                V2 face compilation and matching
       optifine.rs             Natural Textures face hash and transforms
-      constraints.rs          Shared compact texture constraints
-      legacy.rs               V1 numeric texture filters
-    offsets.rs                Java displacement codes, masks, and seed
-    gradient.rs               Seeded Java Overworld surface gradients
+      constraints.rs          Weighted texture masks and scan settings
+      legacy.rs               Legacy numeric texture rows and compilation
+      cpu.rs                  Specialized CPU texture scans
+      gpu.rs / search.wgsl     Texture pipeline, dispatch, and shader
   search/
-    compile.rs                Input validation and rule selection
-    observations.rs           Rule composition and heading rotation
+    compile.rs                Formats, shared settings, and calls to rule compilers
+    combined.rs               Composition of compiled checks and block errors
     plan.rs                   Lazy half-open spatial tile traversal
     mod.rs                    Search API, plans, and callbacks
   backend/
-    cpu.rs                    CPU work scheduler and fast texture scan
-    lifting.rs                Java offset prefix traversal
-    gpu.rs / search.wgsl       wgpu texture kernel and dispatch
+    cpu.rs                    CPU tile scheduling and callback serialization
+    gpu.rs                    wgpu device lifecycle and buffer readback
   cli/
     mod.rs                    Arguments, stdin, and backend selection
     report.rs                 Summaries, progress, and streamed matches
@@ -35,9 +41,9 @@ src/
 ## Input to execution
 
 1. `Search::parse` detects the format and decodes it. V2 JSON and TOML share the same serde structs. Legacy input follows its own validation path.
-2. The compiler resolves each selected Minecraft rule, validates its observations, and builds shared `SearchSettings`. Legacy offsets retain their exact-match compatibility route.
-3. The observation compiler rotates positions, face names, texture angles, and displacement codes for each heading. It groups observations by full relative block position. A group fails if any of its checks fail, and contributes at most one mismatch.
-4. The executor streams matches through the library callbacks. Weighted face-only searches use compact per-block masks. Mixed jobs use the CPU group evaluator. Exact Java offset jobs can use the CPU lifting traversal to enumerate columns before evaluating height-dependent observations.
+2. The coordinator builds `SearchSettings` and passes each observation family to its own rule compiler. Each compiler validates its algorithm and produces checks for the requested headings.
+3. The shared evaluator groups compiled checks by relative block position. A group fails if any check fails and contributes at most one mismatch. Each check evaluates the candidate position through its own rule.
+4. Weighted face-only searches use the texture rule's CPU or wgpu kernel. Exact Java offset searches use the offset rule's lifting plan to enumerate columns. The coordinator streams matches from either route through the same callbacks.
 
 The CLI uses the public `search::Search` API and the scanner types under `backend`. Legacy `.conf` files enter through the same `Search::load` and `Search::parse` methods as schema v2 input.
 
@@ -55,11 +61,11 @@ OptiFine Natural Textures looks up the default setting for the block and world f
 
 `search::plan` maps a work index to a tile without allocating the entire sequence. A tile is repeated for each heading. The CPU scheduler gives each work item to one worker and serializes match and progress callbacks. The wgpu backend uses `16 × 1 × 16` workgroups with up to 32 heights per invocation. If its 262,144-result buffer fills, it retries the affected tile in smaller disjoint tiles.
 
-`rules::offsets` computes the displacement seed at X/Z and the acceptable codes per axis. `backend::lifting` consumes those masks to prune low-bit prefixes, lifting each 16-bit X/Z pair to 28 bits within the search bounds. The combined evaluator also uses the masks directly when a job permits offset errors or exceeds the lifting bounds. [Standalone bit lifting reference](./fast_bit_lifting.rs)
+`rules::offsets` owns the displacement seed, the acceptable codes per axis, and the lifting plan. The lifting plan prunes low-bit prefixes as it extends each 16-bit X/Z pair to 28 bits within the search bounds. For jobs that permit offset errors or exceed the lifting bounds, compiled offset checks evaluate candidate positions directly. [Standalone bit lifting reference](./fast_bit_lifting.rs)
 
-`rules::gradient` derives the positional random streams for the bedrock floor and deepslate transition from the supplied seed. The combined evaluator uses those streams at the rotated observation position. [Minecraft Overworld rule data](https://mcasset.cloud/1.21.11/data/minecraft/worldgen/noise_settings/overworld.json)
+`rules::gradient` validates the edition, rule ID, world seed, and materials. It compiles rotated observations into checks that evaluate the bedrock floor and deepslate transition at candidate positions. The shared evaluator calls those checks through the same interface it uses for faces and offsets. [Minecraft Overworld rule data](https://mcasset.cloud/1.21.11/data/minecraft/worldgen/noise_settings/overworld.json)
 
-To add a rule, put its sampling or predicate code under `rules/`, resolve its ID in the input compiler, then compile it into a check in `search/observations.rs`. CPU tile scheduling and block error counting are shared. A matching shader kernel and host layout are needed for wgpu acceleration.
+A new algorithm for an existing observation family can be implemented in that family's directory. Its compiler selects the algorithm and prepares checks. A new observation family also needs an entry in the input document and a dispatch arm in the shared evaluator. Rule-specific acceleration belongs alongside the rule's compiler and checks.
 
 ## GUI integration
 

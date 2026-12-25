@@ -2,13 +2,115 @@
 
 use std::collections::HashMap;
 
-use super::constraints::{PreparedDirection, PreparedFilters};
+use crate::types::{Int3, rotate_xz};
+
+use super::TextureAlgorithm;
+use super::constraints::{CompiledRotation, MAX_FILTER_COUNT, PreparedDirection, PreparedFilters};
+use super::faces::Face;
 use super::models::{netherrack_turn, visible_four_way};
 
-use crate::types::{
-    CompiledRotation, Face, Int3, MAX_FILTER_COUNT, RotationInfo, RotationKind, TextureAlgorithm,
-    rotate_xz,
-};
+/// How a configured texture observation is interpreted.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum RotationKind {
+    StandardFourWay,
+    StandardSide,
+    Netherrack(Face),
+}
+
+/// One texture observation at an offset from a candidate origin.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct RotationInfo {
+    pub x: i8,
+    pub y: i8,
+    pub z: i8,
+    pub rotation: u8,
+    pub kind: RotationKind,
+}
+
+impl RotationInfo {
+    /// Creates a normalized observation for a four-state face or two-state side.
+    pub(crate) fn new(x: i8, y: i8, z: i8, rotation: u8, side: bool) -> Self {
+        let kind = if side {
+            RotationKind::StandardSide
+        } else {
+            RotationKind::StandardFourWay
+        };
+        Self {
+            x,
+            y,
+            z,
+            rotation: rotation % if side { 2 } else { 4 },
+            kind,
+        }
+    }
+
+    /// Creates a netherrack face observation.
+    pub(crate) fn netherrack(x: i8, y: i8, z: i8, rotation: u8, face: Face) -> Self {
+        Self {
+            x,
+            y,
+            z,
+            rotation: rotation % 4,
+            kind: RotationKind::Netherrack(face),
+        }
+    }
+}
+
+pub(crate) fn parse_row(value: &str) -> Result<RotationInfo, String> {
+    let (coordinates, variant) = value
+        .split_once('|')
+        .ok_or_else(|| "filter rows must be: x y z | variant [side]".to_owned())?;
+    let coordinates = coordinates
+        .split_whitespace()
+        .map(str::parse::<i8>)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| "filter offsets must fit in int8 range [-128, 127]".to_owned())?;
+    if coordinates.len() != 3 {
+        return Err("filter rows must contain three coordinates".to_owned());
+    }
+
+    let mut variant = variant.split_whitespace();
+    let rotation = variant
+        .next()
+        .ok_or_else(|| "filter row is missing a variant".to_owned())?
+        .parse::<u8>()
+        .map_err(|_| "filter variant must be a non-negative integer".to_owned())?;
+    let marker = variant.next().map(str::to_ascii_lowercase);
+    if variant.next().is_some() {
+        return Err("unexpected extra token in filter row".to_owned());
+    }
+    let (side, netherrack_face) = match marker.as_deref() {
+        None | Some("normal" | "false" | "0") => (false, None),
+        Some("side" | "true" | "1") => (true, None),
+        Some("netherrack-up") => (false, Some(Face::Up)),
+        Some("netherrack-down") => (false, Some(Face::Down)),
+        Some("netherrack-north") => (false, Some(Face::North)),
+        Some("netherrack-south") => (false, Some(Face::South)),
+        Some("netherrack-east") => (false, Some(Face::East)),
+        Some("netherrack-west") => (false, Some(Face::West)),
+        Some(marker) => return Err(format!("invalid filter marker '{marker}'")),
+    };
+    let maximum = if side { 1 } else { 3 };
+    if rotation > maximum {
+        return Err(format!("variant {rotation} exceeds maximum {maximum}"));
+    }
+    Ok(match netherrack_face {
+        Some(face) => RotationInfo::netherrack(
+            coordinates[0],
+            coordinates[1],
+            coordinates[2],
+            rotation,
+            face,
+        ),
+        None => RotationInfo::new(
+            coordinates[0],
+            coordinates[1],
+            coordinates[2],
+            rotation,
+            side,
+        ),
+    })
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SelectorFamily {
@@ -143,6 +245,16 @@ pub(crate) fn prepare_filters(
             .any(|observation| observation.kind != RotationKind::StandardFourWay)
     {
         return Err("Bedrock supports ordinary four-way filters only; side and netherrack mappings are Java-specific".to_owned());
+    }
+    for &direction in directions {
+        for filter in observations {
+            let (x, z) = rotate_xz(i32::from(filter.x), i32::from(filter.z), direction);
+            if i8::try_from(x).is_err() || i8::try_from(z).is_err() {
+                return Err(format!(
+                    "direction {direction} rotates a filter offset outside int8 range"
+                ));
+            }
+        }
     }
     let mut prepared = Vec::with_capacity(directions.len());
     let mut conflicts_by_direction = Vec::new();

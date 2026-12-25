@@ -1,6 +1,6 @@
 //! Model index to visible face orientation for Minecraft's weighted models.
 
-use crate::types::{Face, TextureAlgorithm};
+use super::{TextureAlgorithm, faces::Face};
 
 /// Netherrack's visible raw-PNG rotations for model indices 0 through 15.
 /// Face order is up, down, north, south, east, west.
