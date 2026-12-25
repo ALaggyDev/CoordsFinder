@@ -12,7 +12,7 @@ TOML and JSON use the same field names. Start with the runnable [TOML example](.
 | `game.texture_rule` | Required when `faces` is present and nonempty. |
 | `game.offset_rule` | Required when `offsets` is present and nonempty. |
 | `game.gradient_rule` | Required when `gradients` is present and nonempty. |
-| `game.world_seed` | Signed 64-bit integer required by the Java Overworld gradient rule. |
+| `game.world_seed` | Signed 64-bit world seed required by Java Overworld gradient rules. |
 | `search.x_range`, `y_range`, `z_range` | Two integers `[start, end]`. The end is exclusive. An offset-only search may omit `y_range` and reports Y as `?`. |
 | `search.headings` | Unique headings from `0`, `90`, `180`, `270`. Defaults to `[0]`. |
 | `search.max_errors` | Maximum number of mismatching block positions, across all observation types. Defaults to `0`. |
@@ -20,7 +20,7 @@ TOML and JSON use the same field names. Start with the runnable [TOML example](.
 | `search.cpu_tile_size`, `gpu_tile_size` | Optional `[x, z]` tile dimensions. Default to `[128, 128]` and `[8192, 8192]`. |
 | `search.verbose` | Set to `true` for progress after every work item. |
 
-Each observation uses `pos = [x, y, z]` relative to one reference block and a namespaced `block` identifier. Observations of the same position use the same block name. One position consumes at most one error, even if several checks at that position fail.
+Each observation uses `pos = [x, y, z]` relative to one reference block and a namespaced `block` identifier. Gradient observations use an absolute world Y instead of a relative Y offset. Observations of the same position use the same block name. One position consumes at most one error, even if several checks at that position fail.
 
 Heading `0` uses screenshot-local coordinates as entered. Heading `90` maps `(x, z)` to `(-z, x)` and rotates local north to world east. Sides keep their in-plane angle. A 90° heading adds 90° to an up-face turn and subtracts it from a down-face turn. Horizontal offsets rotate with the positions.
 
@@ -49,7 +49,14 @@ With `max_errors = 0` and X/Z bounds within the Minecraft world border, the CPU 
 
 ## Gradients
 
-Use `java/overworld-v3` and `game.world_seed` for the modern Java Overworld bedrock floor and deepslate transition. Set `block` to `minecraft:bedrock`, `minecraft:deepslate`, or `minecraft:stone`. The rule tests these materials assuming solid base terrain, with bedrock taking precedence over deepslate. Caves, ores, structures, retrogen, and surface overrides lie outside that model. [Java Overworld surface rules](https://mcasset.cloud/1.21.11/data/minecraft/worldgen/noise_settings/overworld.json), [bedrock validation vectors](https://github.com/codedsword/GPBPF#validation)
+Choose the boundary visible in the screenshot once in `game.gradient_rule`. Each `[[gradients]]` row names the observed block, its relative X and Z, and its absolute Y.
+
+| Rule | Materials | Randomized heights |
+| --- | --- | --- |
+| `java/bedrock-floor-v3` | `minecraft:bedrock` and `minecraft:deepslate` | Y = −63 through −60 |
+| `java/deepslate-transition-v3` | `minecraft:deepslate` and `minecraft:stone` | Y = 1 through 7 |
+
+At the bedrock floor, a deepslate observation means deepslate is visible where the bedrock rule leaves a gap. At the deepslate transition, it means the transition generated deepslate in place of stone. The rules also check the adjacent solid layers deterministically. Both use `game.world_seed` and assume solid base terrain. Caves, ores, structures, retrogen, and other surface overrides lie outside this model. [Minecraft Overworld surface rules](https://mcasset.cloud/1.21.11/data/minecraft/worldgen/noise_settings/overworld.json)
 
 ```json
 {
@@ -57,7 +64,7 @@ Use `java/overworld-v3` and `game.world_seed` for the modern Java Overworld bedr
   "game": {
     "edition": "java",
     "game_version": "1.21.11",
-    "gradient_rule": "java/overworld-v3",
+    "gradient_rule": "java/bedrock-floor-v3",
     "world_seed": 12345
   },
   "search": {
@@ -65,7 +72,7 @@ Use `java/overworld-v3` and `game.world_seed` for the modern Java Overworld bedr
     "y_range": [-60, -59],
     "z_range": [0, 40]
   },
-  "gradients": [{ "pos": [0, 0, 0], "block": "minecraft:bedrock" }]
+  "gradients": [{ "pos": [0, -60, 0], "block": "minecraft:bedrock" }]
 }
 ```
 

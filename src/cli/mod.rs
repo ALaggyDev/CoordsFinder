@@ -10,7 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use clap::{CommandFactory, Parser, ValueEnum};
 use coordsfinder::VERSION;
 use coordsfinder::backend::{cpu::CpuScanner, gpu::GpuScanner};
-use coordsfinder::search::Search;
+use coordsfinder::search::plan::PlanSummary;
+use coordsfinder::search::{CpuPlan, GpuPlan, Search};
 use coordsfinder::types::Match;
 
 mod report;
@@ -67,9 +68,32 @@ struct Options {
 }
 
 /// Runtime scanner selection after auto-detection and fallback.
-enum Scanner {
-    Cpu(CpuScanner),
-    Gpu(Box<GpuScanner>),
+enum Scanner<'a> {
+    Cpu(CpuPlan<'a>, CpuScanner),
+    Gpu(GpuPlan<'a>, Box<GpuScanner>),
+}
+
+impl Scanner<'_> {
+    fn report_plan(&self) -> PlanSummary {
+        match self {
+            Self::Cpu(plan, scanner) => {
+                eprintln!("Backend   CPU (up to {} threads)", scanner.threads());
+                let summary = plan.summary();
+                eprintln!("{}", describe_plan("CPU", summary));
+                summary
+            }
+            Self::Gpu(plan, scanner) => {
+                eprintln!(
+                    "Backend   wgpu/{:?} ({})",
+                    scanner.adapter_backend(),
+                    scanner.adapter_name()
+                );
+                let summary = plan.summary();
+                eprintln!("{}", describe_plan("GPU", summary));
+                summary
+            }
+        }
+    }
 }
 
 fn automatic_threads() -> usize {
@@ -78,24 +102,32 @@ fn automatic_threads() -> usize {
         .unwrap_or(1)
 }
 
-fn select_scanner(options: &Options, search: &Search) -> Result<Scanner, String> {
-    let threads = options
-        .threads
-        .map(NonZeroUsize::get)
-        .unwrap_or_else(automatic_threads);
-    match options.backend {
-        Backend::Cpu => CpuScanner::new(threads).map(Scanner::Cpu),
-        Backend::Gpu => search
-            .create_gpu()
-            .map(|scanner| Scanner::Gpu(Box::new(scanner))),
-        Backend::Auto if search.gpu_plan().is_err() => CpuScanner::new(threads).map(Scanner::Cpu),
-        Backend::Auto => match search.create_gpu() {
-            Ok(scanner) => Ok(Scanner::Gpu(Box::new(scanner))),
-            Err(reason) => {
-                eprintln!("GPU unavailable ({reason}); falling back to CPU.");
-                CpuScanner::new(threads).map(Scanner::Cpu)
-            }
-        },
+fn select_scanner<'a>(options: &Options, search: &'a Search) -> Result<Scanner<'a>, String> {
+    let cpu = || {
+        let threads = options
+            .threads
+            .map(NonZeroUsize::get)
+            .unwrap_or_else(automatic_threads);
+        Ok(Scanner::Cpu(
+            search.prepare_cpu()?,
+            CpuScanner::new(threads)?,
+        ))
+    };
+    if options.backend == Backend::Cpu {
+        return cpu();
+    }
+    let plan = match search.prepare_gpu() {
+        Ok(plan) => plan,
+        Err(_) if options.backend == Backend::Auto => return cpu(),
+        Err(reason) => return Err(reason),
+    };
+    match plan.open() {
+        Ok(scanner) => Ok(Scanner::Gpu(plan, Box::new(scanner))),
+        Err(reason) if options.backend == Backend::Auto => {
+            eprintln!("GPU unavailable ({reason}); falling back to CPU.");
+            cpu()
+        }
+        Err(reason) => Err(reason),
     }
 }
 
@@ -136,29 +168,14 @@ fn run(options: Options) -> Result<ExitCode, String> {
     if let Some(warning) = search.warning() {
         eprintln!("Warning: {warning}");
     }
-    let lift = search.lift_work_items();
-    let cpu_plan = || {
-        Ok::<_, String>(if let Some(total) = lift {
-            (
-                total,
-                format!(
-                    "CPU bit lifting uses {total} low-16-bit X work items. Tile order does not apply."
-                ),
-            )
-        } else {
-            let plan = search.cpu_plan()?;
-            (plan.total_items(), describe_plan("CPU", &plan))
-        })
-    };
-
     if options.validate {
         println!("{summary}");
         if options.backend != Backend::Gpu {
-            println!("{}", cpu_plan()?.1);
+            println!("{}", describe_plan("CPU", search.prepare_cpu()?.summary()));
         }
         if options.backend != Backend::Cpu {
-            match search.gpu_plan() {
-                Ok(plan) => println!("{}", describe_plan("GPU", &plan)),
+            match search.prepare_gpu() {
+                Ok(plan) => println!("{}", describe_plan("GPU", plan.summary())),
                 Err(reason) if options.backend == Backend::Auto => {
                     println!("GPU plan unavailable. {reason}.")
                 }
@@ -171,27 +188,8 @@ fn run(options: Options) -> Result<ExitCode, String> {
 
     eprintln!("{summary}");
     let scanner = select_scanner(&options, &search)?;
-    let (total_items, plan_summary) = match &scanner {
-        Scanner::Cpu(scanner) => {
-            eprintln!("Backend   CPU (up to {} threads)", scanner.threads());
-            cpu_plan()?
-        }
-        Scanner::Gpu(scanner) => {
-            eprintln!(
-                "Backend   wgpu/{:?} ({})",
-                scanner.adapter_backend(),
-                scanner.adapter_name()
-            );
-            let plan = search.gpu_plan()?;
-            (plan.total_items(), describe_plan("GPU", &plan))
-        }
-    };
-    eprintln!("{plan_summary}");
-    let progress_unit = if lift.is_some() {
-        "seed prefixes"
-    } else {
-        "candidates"
-    };
+    let plan_summary = scanner.report_plan();
+    let progress_unit = plan_summary.progress_unit();
 
     let cancelled = Arc::new(AtomicBool::new(false));
     let signal = Arc::clone(&cancelled);
@@ -199,7 +197,7 @@ fn run(options: Options) -> Result<ExitCode, String> {
         .map_err(|error| format!("could not install interrupt handler: {error}"))?;
 
     let reporter = Reporter::new(
-        total_items,
+        plan_summary.total_items(),
         search.settings().verbose,
         search.info().resolves_height,
         options.output.as_ref(),
@@ -209,8 +207,8 @@ fn run(options: Options) -> Result<ExitCode, String> {
         |candidates, completed| reporter.report_progress(candidates, completed, progress_unit);
     let is_cancelled = || cancelled.load(Ordering::Relaxed);
     match scanner {
-        Scanner::Cpu(scanner) => search.scan_cpu(&scanner, sink, progress, is_cancelled)?,
-        Scanner::Gpu(scanner) => search.scan_gpu(&scanner, sink, progress, is_cancelled)?,
+        Scanner::Cpu(plan, scanner) => plan.scan(&scanner, sink, progress, is_cancelled),
+        Scanner::Gpu(plan, scanner) => plan.scan(&scanner, sink, progress, is_cancelled)?,
     }
     let results = reporter.results.into_inner().unwrap();
     if let Some(error) = results.error {

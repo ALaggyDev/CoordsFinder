@@ -5,14 +5,15 @@
 //!
 //! See `docs/fast_bit_lifting.rs` for the standalone reference traversal.
 
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::thread;
-
+use crate::backend::cpu::CpuScanner;
 use crate::config::{IntRange, SearchSettings};
-use crate::types::rotate_xz;
+use crate::search::plan::WorkItem;
+use crate::types::{Int3, Match, rotate_xz};
 
-use super::{ColumnOffset, OffsetInfo, coordinate_seed, merge_columns, validate_world_bounds};
+use super::{
+    ColumnOffset, OffsetCheck, OffsetInfo, coordinate_seed, merge_column_checks, merge_columns,
+    validate_world_bounds,
+};
 
 const BASE: u32 = 1 << 16;
 
@@ -21,7 +22,8 @@ const BASE: u32 = 1 << 16;
 pub(crate) struct LiftingPlan {
     x: IntRange,
     z: IntRange,
-    headings: Vec<Vec<Constraint>>,
+    y: IntRange,
+    headings: Vec<(i32, Vec<Constraint>)>,
 }
 
 /// Allowed low nibble prefixes for each number of known bits (0 through 4).
@@ -51,14 +53,26 @@ impl LiftingPlan {
     ) -> Result<Self, String> {
         let (x, z) = (settings.x_range, settings.z_range);
         validate_world_bounds([x.start..x.end, z.start..z.end])?;
-        let mut groups = merge_columns(observations)?;
+        Ok(Self::from_groups(settings, merge_columns(observations)?))
+    }
+
+    pub(super) fn from_checks(
+        settings: &SearchSettings,
+        checks: impl IntoIterator<Item = (Int3, OffsetCheck)>,
+    ) -> Result<Self, String> {
+        let (x, z) = (settings.x_range, settings.z_range);
+        validate_world_bounds([x.start..x.end, z.start..z.end])?;
+        Ok(Self::from_groups(settings, merge_column_checks(checks)?))
+    }
+
+    fn from_groups(settings: &SearchSettings, mut groups: Vec<ColumnOffset>) -> Self {
         // Check the most restrictive early nibble first, independent of hash order.
         groups.sort_unstable_by_key(|group| (group.check.0.map(u16::count_ones), group.x, group.z));
         let headings = settings
             .headings
             .iter()
             .map(|&heading| {
-                groups
+                let constraints = groups
                     .iter()
                     .map(|&ColumnOffset { x, z, check }| {
                         // Negation mirrors displacement, so nibble n becomes 15-n.
@@ -69,10 +83,16 @@ impl LiftingPlan {
                             possible: check.rotate(heading).0.map(prefixes),
                         }
                     })
-                    .collect()
+                    .collect();
+                (heading, constraints)
             })
             .collect();
-        Ok(Self { x, z, headings })
+        Self {
+            x: settings.x_range,
+            z: settings.z_range,
+            y: settings.y_range,
+            headings,
+        }
     }
 
     pub(crate) fn work_items(&self) -> usize {
@@ -167,55 +187,51 @@ fn lift(
 }
 
 impl LiftingPlan {
-    pub(crate) fn scan_columns(
+    pub(crate) fn scan(
         &self,
-        threads: usize,
-        cancelled: &(impl Fn() -> bool + Sync),
+        scanner: &CpuScanner,
+        sink: impl FnMut(&[Match]) + Send,
         progress: impl FnMut(u64, usize) + Send,
-        visit: impl Fn(i32, i32, usize) + Sync,
+        cancelled: &(impl Fn() -> bool + Sync),
+        visit: impl Fn(&WorkItem, &mut dyn FnMut(Match)) + Sync,
     ) {
-        let progress = Mutex::new(progress);
-        let next = AtomicUsize::new(0);
-        let completed = AtomicUsize::new(0);
         let x_count = root_count(self.x);
         let z_count = root_count(self.z);
-        let total = self.work_items();
-        thread::scope(|scope| {
-            for _ in 0..threads.min(total) {
-                scope.spawn(|| {
-                    while !cancelled() {
-                        let item = next.fetch_add(1, Ordering::Relaxed);
-                        if item >= total {
-                            break;
-                        }
-                        let direction = item / x_count;
-                        let x = (self.x.start as u32).wrapping_add((item % x_count) as u32)
-                            & (BASE - 1);
-                        for ordinal in 0..z_count {
-                            if cancelled() {
-                                break;
-                            }
-                            let z = (self.z.start as u32).wrapping_add(ordinal as u32) & (BASE - 1);
-                            lift(
-                                x,
-                                z,
-                                16,
-                                self,
-                                &self.headings[direction],
-                                cancelled,
-                                &mut |x, z| visit(x, z, direction),
-                            );
-                        }
-                        if cancelled() {
-                            break;
-                        }
-                        let mut progress = progress.lock().unwrap();
-                        let done = completed.fetch_add(1, Ordering::Relaxed) + 1;
-                        progress(done as u64 * z_count as u64, done);
+        scanner.scan_items(
+            self.work_items(),
+            sink,
+            progress,
+            cancelled,
+            |item, emit| {
+                let direction_index = item / x_count;
+                let (direction, constraints) = &self.headings[direction_index];
+                let x = (self.x.start as u32).wrapping_add((item % x_count) as u32) & (BASE - 1);
+                for ordinal in 0..z_count {
+                    if cancelled() {
+                        break;
                     }
-                });
-            }
-        });
+                    let z = (self.z.start as u32).wrapping_add(ordinal as u32) & (BASE - 1);
+                    lift(x, z, 16, self, constraints, cancelled, &mut |x, z| {
+                        let column = WorkItem {
+                            start: Int3 {
+                                x,
+                                y: self.y.start,
+                                z,
+                            },
+                            end: Int3 {
+                                x: x + 1,
+                                y: self.y.end,
+                                z: z + 1,
+                            },
+                            direction_index,
+                            direction: *direction,
+                        };
+                        visit(&column, emit);
+                    });
+                }
+                z_count as u64
+            },
+        );
     }
 }
 
@@ -242,7 +258,13 @@ mod tests {
     }
 
     fn prepare(config: &LegacyConfig) -> Result<Vec<Vec<Constraint>>, String> {
-        Ok(LiftingPlan::new(&SearchSettings::from(config), &config.offsets)?.headings)
+        Ok(
+            LiftingPlan::new(&SearchSettings::from(config), &config.offsets)?
+                .headings
+                .into_iter()
+                .map(|(_, constraints)| constraints)
+                .collect(),
+        )
     }
 
     fn collect(config: &LegacyConfig, threads: usize) -> Vec<Match> {

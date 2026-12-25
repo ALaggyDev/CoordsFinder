@@ -1,17 +1,18 @@
 use coordsfinder::backend::cpu::CpuScanner;
-use coordsfinder::search::{InputFormat, Search};
+use coordsfinder::search::{InputFormat, Search, plan::PlanSummary};
 use coordsfinder::types::Match;
 
 fn matches(search: &Search) -> Vec<Match> {
     let mut found = Vec::new();
-    search
-        .scan_cpu(
-            &CpuScanner::new(2).unwrap(),
-            |batch| found.extend_from_slice(batch),
-            |_, _| {},
-            || false,
-        )
-        .unwrap();
+    let mut completed = 0;
+    let plan = search.prepare_cpu().unwrap();
+    plan.scan(
+        &CpuScanner::new(2).unwrap(),
+        |batch| found.extend_from_slice(batch),
+        |_, work_items| completed = work_items,
+        || false,
+    );
+    assert_eq!(completed, plan.summary().total_items());
     found
 }
 
@@ -46,7 +47,14 @@ mirror = false
     )
     .unwrap();
     assert_eq!(search.info().format, InputFormat::Toml);
-    assert!(search.gpu_plan().is_ok());
+    assert_eq!(
+        search.prepare_gpu().unwrap().summary(),
+        PlanSummary::Tiles {
+            items: 4,
+            candidates: 4,
+            saturated: false
+        }
+    );
     assert_eq!(
         matches(&search),
         [Match {
@@ -95,20 +103,153 @@ schema = 2
 [game]
 edition = "java"
 game_version = "1.21.11"
-gradient_rule = "java/overworld-v3"
+gradient_rule = "java/bedrock-floor-v3"
 world_seed = 12345
 [search]
 x_range = [0, 40]
 y_range = [-60, -59]
 z_range = [0, 40]
 [[gradients]]
-pos = [0, 0, 0]
+pos = [0, -60, 0]
 block = "minecraft:bedrock"
 "#,
         "gradient.toml",
     )
     .unwrap();
     assert_eq!(matches(&search).len(), 355);
+}
+
+#[test]
+fn gradient_height_limits_preserve_material_precedence() {
+    for (rule, block, start, expected) in [
+        (
+            "java/bedrock-floor-v3",
+            "bedrock",
+            -65,
+            &[0, 110, 98, 79, 63, 30, 0][..],
+        ),
+        (
+            "java/bedrock-floor-v3",
+            "deepslate",
+            -65,
+            &[0, 0, 12, 31, 47, 80, 110],
+        ),
+        (
+            "java/deepslate-transition-v3",
+            "deepslate",
+            0,
+            &[110, 95, 77, 60, 53, 50, 33, 22, 0],
+        ),
+        (
+            "java/deepslate-transition-v3",
+            "stone",
+            0,
+            &[0, 15, 33, 50, 57, 60, 77, 88, 110],
+        ),
+        ("java/deepslate-transition-v3", "stone", 319, &[110, 0]),
+    ] {
+        for (offset, &expected_count) in expected.iter().enumerate() {
+            let y = start + offset as i32;
+            let input = format!(
+                r#"
+schema = 2
+[game]
+edition = "java"
+game_version = "1.21.11"
+gradient_rule = "{rule}"
+world_seed = -104729
+[search]
+x_range = [-5, 6]
+y_range = [{y}, {}]
+z_range = [-4, 6]
+[[gradients]]
+pos = [0, {y}, 0]
+block = "minecraft:{block}"
+"#,
+                y + 1
+            );
+            let search = Search::parse(&input, "gradient.toml").unwrap();
+            assert_eq!(matches(&search).len(), expected_count, "{block} at Y={y}");
+        }
+    }
+}
+
+#[test]
+fn explicit_gradient_rules_select_one_deepslate_boundary() {
+    let input = r#"
+schema = 2
+[game]
+edition = "java"
+game_version = "1.21.11"
+gradient_rule = "java/bedrock-floor-v3"
+world_seed = -104729
+[search]
+x_range = [-5, 6]
+y_range = [-62, -61]
+z_range = [-4, 6]
+[[gradients]]
+pos = [0, -62, 0]
+block = "minecraft:deepslate"
+"#;
+    let floor = Search::parse(input, "floor.toml").unwrap();
+    assert_eq!(matches(&floor).len(), 31);
+
+    let transition = input
+        .replace("java/bedrock-floor-v3", "java/deepslate-transition-v3")
+        .replace("pos = [0, -62, 0]", "pos = [0, 3, 0]")
+        .replace("y_range = [-62, -61]", "y_range = [3, 4]");
+    let search = Search::parse(&transition, "transition.toml").unwrap();
+    assert_eq!(matches(&search).len(), 60);
+
+    for (config, unsupported) in [(input, "stone"), (transition.as_str(), "bedrock")] {
+        let wrong_material =
+            config.replace("minecraft:deepslate", &format!("minecraft:{unsupported}"));
+        let error = Search::parse(&wrong_material, "gradient.toml")
+            .err()
+            .unwrap();
+        assert!(
+            error.contains(unsupported) && error.contains("outside the material set"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn offset_only_reports_one_error_for_conflicting_codes_at_one_block() {
+    let input = r#"
+schema = 2
+[game]
+edition = "java"
+game_version = "1.21.11"
+offset_rule = "java/block-offset-v1"
+[search]
+x_range = [0, 1]
+z_range = [0, 1]
+max_errors = 1
+[[offsets]]
+pos = [0, 3, 1]
+block = "minecraft:pointed_dripstone"
+codes = { x = 8 }
+[[offsets]]
+pos = [0, 3, 1]
+block = "minecraft:pointed_dripstone"
+codes = { x = 9 }
+"#;
+    let search = Search::parse(input, "offset.toml").unwrap();
+    assert!(!search.info().resolves_height);
+    assert_eq!(
+        matches(&search),
+        [Match {
+            x: 0,
+            y: 0,
+            z: 0,
+            direction: 0,
+            mismatches: 1
+        }]
+    );
+    let different_blocks = input.replacen("pos = [0, 3, 1]", "pos = [0, 4, 1]", 1);
+    let search = Search::parse(&different_blocks, "offset.toml").unwrap();
+    assert!(matches(&search).is_empty());
 }
 
 #[test]
@@ -120,7 +261,7 @@ edition = "java"
 game_version = "1.21.11"
 texture_rule = "java/vanilla-v3"
 offset_rule = "java/block-offset-v1"
-gradient_rule = "java/overworld-v3"
+gradient_rule = "java/bedrock-floor-v3"
 world_seed = 12345
 [search]
 x_range = [0, 1]
@@ -144,6 +285,14 @@ codes = { x = 2, z = 10 }
     let tolerant = Search::parse(input, "combined.toml").unwrap();
     assert_eq!(tolerant.lift_work_items(), None);
     assert_eq!(
+        tolerant.prepare_cpu().unwrap().summary(),
+        PlanSummary::Tiles {
+            items: 1,
+            candidates: 1,
+            saturated: false
+        }
+    );
+    assert_eq!(
         matches(&tolerant),
         [Match {
             x: 0,
@@ -160,6 +309,10 @@ codes = { x = 2, z = 10 }
     )
     .unwrap();
     assert_eq!(strict.lift_work_items(), Some(1));
+    assert_eq!(
+        strict.prepare_cpu().unwrap().summary(),
+        PlanSummary::OffsetPrefixes { items: 1 }
+    );
     assert!(matches(&strict).is_empty());
 }
 

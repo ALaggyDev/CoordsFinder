@@ -1,22 +1,21 @@
 //! Public entry point for planning and running a coordinate search.
 
-use std::{path::PathBuf, sync::Mutex};
+use std::path::PathBuf;
 
 use crate::backend::{cpu::CpuScanner, gpu::GpuScanner};
 use crate::config::{Edition, SearchSettings};
-use crate::rules::offsets::lifting::LiftingPlan;
-use crate::rules::texture::{
-    constraints::{PreparedTextures, TextureScan},
-    faces,
-};
-use crate::rules::{gradient, offsets};
-use crate::types::{Int3, Match};
+use crate::rules::{gradient, offsets, texture};
+use crate::types::Match;
 
-use combined::Combined;
+use execution::Execution;
 use plan::{ScanPlan, plan_search};
+
+pub use crate::rules::texture::gpu::GpuPlan;
+pub use execution::CpuPlan;
 
 mod combined;
 mod compile;
+mod execution;
 pub mod plan;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -43,19 +42,6 @@ pub struct SearchInfo {
     pub resolves_height: bool,
 }
 
-enum Checks {
-    Textures(PreparedTextures),
-    Combined(Combined),
-}
-
-enum Execution {
-    Tiles(Checks),
-    Lifted {
-        offsets: LiftingPlan,
-        checks: Checks,
-    },
-}
-
 /// A validated search with observations compiled for its requested headings.
 pub struct Search {
     settings: SearchSettings,
@@ -66,10 +52,11 @@ pub struct Search {
 impl Search {
     /// Lists rule identifiers accepted by schema v2 and their purpose.
     pub fn supported_rules() -> impl Iterator<Item = (&'static str, &'static str)> {
-        faces::Rule::IDS
+        texture::Rule::IDS
             .into_iter()
             .map(|(id, _)| (id, "texture"))
-            .chain([(offsets::ID, "offset"), (gradient::ID, "gradient")])
+            .chain([(offsets::ID, "offset")])
+            .chain(gradient::RULE_IDS.into_iter().map(|id| (id, "gradient")))
     }
 
     pub fn info(&self) -> &SearchInfo {
@@ -81,45 +68,35 @@ impl Search {
     }
 
     pub fn warning(&self) -> Option<String> {
-        let checks = match &self.execution {
-            Execution::Tiles(checks) | Execution::Lifted { checks, .. } => checks,
-        };
-        match checks {
-            Checks::Textures(textures) => textures.filters.warning(),
-            Checks::Combined(_) => None,
-        }
+        self.execution.warning()
+    }
+
+    /// Prepares the CPU traversal and exposes its progress totals.
+    pub fn prepare_cpu(&self) -> Result<CpuPlan<'_>, String> {
+        self.execution.prepare_cpu(&self.settings)
+    }
+
+    /// Validates and prepares the GPU traversal without opening an adapter.
+    pub fn prepare_gpu(&self) -> Result<GpuPlan<'_>, String> {
+        self.execution.prepare_gpu(&self.settings)
     }
 
     /// CPU bit lifting schedules X seed prefixes in place of spatial tiles.
     pub fn lift_work_items(&self) -> Option<usize> {
-        match &self.execution {
-            Execution::Lifted { offsets, .. } => Some(offsets.work_items()),
-            Execution::Tiles(_) => None,
-        }
+        self.execution.lift_work_items()
     }
 
+    /// Describes the configured CPU tiles. Use prepare_cpu for the selected traversal.
     pub fn cpu_plan(&self) -> Result<ScanPlan<'_>, String> {
         plan_search(&self.settings, self.settings.cpu_tile_size)
     }
 
     pub fn gpu_plan(&self) -> Result<ScanPlan<'_>, String> {
-        let textures = self.texture_scan()?;
-        GpuScanner::validate_textures(textures)?;
-        plan_search(&self.settings, self.settings.gpu_tile_size)
-    }
-
-    fn texture_scan(&self) -> Result<TextureScan<'_>, String> {
-        match &self.execution {
-            Execution::Tiles(Checks::Textures(textures)) => {
-                Ok(textures.with_budget(self.settings.max_errors))
-            }
-            _ => Err("OptiFine, block offsets, and gradients require the CPU backend".to_owned()),
-        }
+        Ok(self.prepare_gpu()?.into_tiles())
     }
 
     pub fn create_gpu(&self) -> Result<GpuScanner, String> {
-        self.gpu_plan()?;
-        GpuScanner::new_textures(self.texture_scan()?, self.settings.y_range)
+        self.prepare_gpu()?.open()
     }
 
     /// Streams batches of matches and progress to the caller. Callbacks may
@@ -131,59 +108,7 @@ impl Search {
         progress: impl FnMut(u64, usize) + Send,
         cancelled: impl Fn() -> bool + Sync,
     ) -> Result<(), String> {
-        let settings = &self.settings;
-        match &self.execution {
-            Execution::Tiles(Checks::Textures(textures)) => textures
-                .with_budget(settings.max_errors)
-                .scan_cpu(scanner, &self.cpu_plan()?, sink, progress, cancelled),
-            Execution::Lifted { offsets, checks } => {
-                let sink = Mutex::new(sink);
-                offsets.scan_columns(scanner.threads(), &cancelled, progress, |x, z, index| {
-                    let origin = Int3 { x, y: 0, z };
-                    let heights = settings.y_range.start..settings.y_range.end;
-                    let heading = (index, settings.headings[index]);
-                    let mut emit = |found| sink.lock().unwrap()(&[found]);
-                    match checks {
-                        Checks::Textures(textures) => textures
-                            .with_budget(settings.max_errors)
-                            .scan_column(origin, heights, heading, &cancelled, &mut emit),
-                        Checks::Combined(rules) => rules.scan_column(
-                            origin,
-                            heights,
-                            heading,
-                            settings.max_errors,
-                            &cancelled,
-                            &mut emit,
-                        ),
-                    }
-                });
-            }
-            Execution::Tiles(Checks::Combined(rules)) => {
-                scanner.scan_tiles(
-                    &self.cpu_plan()?,
-                    sink,
-                    progress,
-                    &cancelled,
-                    |item, emit| {
-                        for x in item.start.x..item.end.x {
-                            for z in item.start.z..item.end.z {
-                                if cancelled() {
-                                    return;
-                                }
-                                rules.scan_column(
-                                    Int3 { x, y: 0, z },
-                                    item.start.y..item.end.y,
-                                    (item.direction_index, item.direction),
-                                    settings.max_errors,
-                                    &cancelled,
-                                    emit,
-                                );
-                            }
-                        }
-                    },
-                );
-            }
-        }
+        self.prepare_cpu()?.scan(scanner, sink, progress, cancelled);
         Ok(())
     }
 
@@ -194,12 +119,6 @@ impl Search {
         progress: impl FnMut(u64, usize),
         cancelled: impl Fn() -> bool,
     ) -> Result<(), String> {
-        scanner.scan_textures(
-            &self.gpu_plan()?,
-            self.texture_scan()?,
-            sink,
-            progress,
-            cancelled,
-        )
+        self.prepare_gpu()?.scan(scanner, sink, progress, cancelled)
     }
 }

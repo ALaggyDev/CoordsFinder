@@ -3,11 +3,11 @@
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
-use super::TextureAlgorithm;
-use super::constraints::{CompiledRotation, MAX_FILTER_COUNT, TextureScan};
-use crate::backend::gpu::{GpuScanner, read_buffer};
-use crate::config::IntRange;
-use crate::search::plan::{ScanPlan, WorkItem, candidate_count};
+use super::constraints::{CompiledRotation, MAX_FILTER_COUNT};
+use super::{Search as WeightedSearch, TextureAlgorithm};
+use crate::backend::gpu::GpuDevice;
+use crate::config::{IntRange, SearchSettings};
+use crate::search::plan::{PlanSummary, ScanPlan, WorkItem, candidate_count, plan_search};
 use crate::types::Match;
 
 const RESULT_CAPACITY: u32 = 262_144;
@@ -23,7 +23,7 @@ struct ShaderSpecialization {
 }
 
 impl ShaderSpecialization {
-    fn new(textures: TextureScan<'_>, range: IntRange) -> Self {
+    fn new(textures: &WeightedSearch, range: IntRange) -> Self {
         Self {
             algorithm: textures.algorithm,
             error_tolerance: textures.max_errors,
@@ -70,7 +70,7 @@ impl From<GpuResult> for Match {
     }
 }
 
-pub(crate) struct TextureKernel {
+struct TextureKernel {
     pipeline: Box<wgpu::ComputePipeline>,
     bind_group: wgpu::BindGroup,
     params: wgpu::Buffer,
@@ -165,18 +165,17 @@ impl TextureKernel {
     }
 }
 
-impl GpuScanner {
-    pub(crate) fn new_textures(
-        textures: TextureScan<'_>,
-        y_range: IntRange,
-    ) -> Result<Self, String> {
-        Self::validate_textures(textures)?;
-        Self::open(wgpu::Features::SHADER_INT64, |device| {
-            TextureKernel::new(device, ShaderSpecialization::new(textures, y_range))
-        })
-    }
+/// A validated GPU search plan. The adapter is opened separately.
+pub struct GpuPlan<'a> {
+    tiles: ScanPlan<'a>,
+    textures: &'a WeightedSearch,
+}
 
-    pub(crate) fn validate_textures(textures: TextureScan<'_>) -> Result<(), String> {
+impl<'a> GpuPlan<'a> {
+    pub(crate) fn new(
+        settings: &'a SearchSettings,
+        textures: &'a WeightedSearch,
+    ) -> Result<Self, String> {
         if textures.filters.directions.iter().any(|direction| {
             direction.forced_errors <= textures.max_errors
                 && !(1..=MAX_FILTER_COUNT).contains(&direction.constraints.len())
@@ -186,13 +185,62 @@ impl GpuScanner {
                 MAX_FILTER_COUNT
             ));
         }
-        Ok(())
+        let tiles = plan_search(settings, settings.gpu_tile_size)?;
+        Ok(Self { tiles, textures })
     }
 
-    pub(crate) fn scan_textures(
+    pub(crate) fn into_tiles(self) -> ScanPlan<'a> {
+        self.tiles
+    }
+
+    pub fn summary(&self) -> PlanSummary {
+        self.tiles.summary()
+    }
+
+    /// Opens a compatible adapter and builds the rule's search pipeline.
+    pub fn open(&self) -> Result<GpuScanner, String> {
+        GpuScanner::new_textures(self.textures, self.tiles.y_range())
+    }
+
+    /// Streams matches and progress from the prepared GPU plan.
+    pub fn scan(
+        &self,
+        scanner: &GpuScanner,
+        sink: impl FnMut(&[Match]),
+        progress: impl FnMut(u64, usize),
+        cancelled: impl Fn() -> bool,
+    ) -> Result<(), String> {
+        scanner.scan_textures(&self.tiles, self.textures, sink, progress, cancelled)
+    }
+}
+
+/// A GPU scanner with a pipeline specialized for one search configuration.
+pub struct GpuScanner {
+    gpu: GpuDevice,
+    kernel: TextureKernel,
+}
+
+impl GpuScanner {
+    fn new_textures(textures: &WeightedSearch, y_range: IntRange) -> Result<Self, String> {
+        let gpu = GpuDevice::open(wgpu::Features::SHADER_INT64)?;
+        let kernel = TextureKernel::new(&gpu.device, ShaderSpecialization::new(textures, y_range));
+        Ok(Self { gpu, kernel })
+    }
+
+    /// Returns the human-readable name reported by the selected adapter.
+    pub fn adapter_name(&self) -> &str {
+        &self.gpu.adapter_info.name
+    }
+
+    /// Returns the graphics API used by the selected adapter.
+    pub fn adapter_backend(&self) -> wgpu::Backend {
+        self.gpu.adapter_info.backend
+    }
+
+    fn scan_textures(
         &self,
         plan: &ScanPlan<'_>,
-        textures: TextureScan<'_>,
+        textures: &WeightedSearch,
         mut sink: impl FnMut(&[Match]),
         mut progress: impl FnMut(u64, usize),
         cancelled: impl Fn() -> bool,
@@ -200,8 +248,7 @@ impl GpuScanner {
         if self.kernel.specialization != ShaderSpecialization::new(textures, plan.y_range()) {
             return Err("GPU scanner was used with a different shader configuration".to_owned());
         }
-        Self::validate_textures(textures)?;
-        let prepared = textures.filters;
+        let prepared = &textures.filters;
         let filters: Vec<Vec<GpuFilter>> = prepared
             .directions
             .iter()
@@ -227,7 +274,7 @@ impl GpuScanner {
                 progress(candidates, index + 1);
                 continue;
             }
-            self.queue.write_buffer(
+            self.gpu.queue.write_buffer(
                 &self.kernel.filters,
                 0,
                 bytemuck::cast_slice(&filters[item.direction_index]),
@@ -276,7 +323,7 @@ impl GpuScanner {
         ];
         if workgroups
             .iter()
-            .any(|&count| count > self.max_workgroups_per_dimension)
+            .any(|&count| count > self.gpu.max_workgroups_per_dimension)
         {
             return Err(
                 "GPU tile size or Y range exceeds this adapter's dispatch limits".to_owned(),
@@ -291,12 +338,15 @@ impl GpuScanner {
             forced_errors as u32,
             filter_count as u32,
         ];
-        self.queue
+        self.gpu
+            .queue
             .write_buffer(&self.kernel.params, 0, bytemuck::bytes_of(&params));
-        self.queue
+        self.gpu
+            .queue
             .write_buffer(&self.kernel.counters, 0, bytemuck::bytes_of(&[0_u32; 2]));
 
         let mut encoder = self
+            .gpu
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("CoordsFinder search commands"),
@@ -310,9 +360,9 @@ impl GpuScanner {
             pass.set_bind_group(0, &self.kernel.bind_group, &[]);
             pass.dispatch_workgroups(workgroups[0], workgroups[1], workgroups[2]);
         }
-        self.queue.submit([encoder.finish()]);
+        self.gpu.queue.submit([encoder.finish()]);
 
-        let counter_bytes = read_buffer(&self.device, &self.queue, &self.kernel.counters, 8)?;
+        let counter_bytes = self.gpu.read_buffer(&self.kernel.counters, 8)?;
         let counters: &[u32] = bytemuck::cast_slice(&counter_bytes);
         if counters[1] != 0 {
             return Ok(None);
@@ -321,12 +371,7 @@ impl GpuScanner {
             return Ok(Some(Vec::new()));
         }
         let result_bytes = u64::from(counters[0]) * size_of::<GpuResult>() as u64;
-        let bytes = read_buffer(
-            &self.device,
-            &self.queue,
-            &self.kernel.results,
-            result_bytes,
-        )?;
+        let bytes = self.gpu.read_buffer(&self.kernel.results, result_bytes)?;
         Ok(Some(
             bytemuck::cast_slice::<u8, GpuResult>(&bytes)
                 .iter()

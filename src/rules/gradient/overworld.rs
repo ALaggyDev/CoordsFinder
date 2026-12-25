@@ -1,120 +1,49 @@
-//! Positional surface gradients for the modern Java Overworld.
+//! Positional random rolls for Java Overworld gradients.
 
 use crate::rules::random::{coord_seed, stafford_mix13};
 use crate::types::Int3;
 
-use super::ID;
+const GOLDEN_RATIO: u64 = 0x9e3779b97f4a7c15;
+const SILVER_RATIO: u64 = 0x6a09e667f3bcc909;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Material {
-    Bedrock,
-    Deepslate,
-    Stone,
+// Big-endian MD5 words for minecraft:bedrock_floor and minecraft:deepslate.
+pub(super) const BEDROCK_SALT: [u64; 2] = [0xbbf7928b7bf1d285, 0xc4dc7cf90e1b3b94];
+pub(super) const DEEPSLATE_SALT: [u64; 2] = [0x907ddbc8bae95dcf, 0xcfada31a09f26a63];
+
+pub(super) fn state(world_seed: i64, salt: [u64; 2]) -> [u64; 2] {
+    let low = world_seed as u64 ^ SILVER_RATIO;
+    let [low, high] = fork(
+        stafford_mix13(low),
+        stafford_mix13(low.wrapping_add(GOLDEN_RATIO)),
+    );
+    fork(low ^ salt[0], high ^ salt[1])
 }
 
-impl Material {
-    pub(super) fn parse(block: &str) -> Result<Self, String> {
-        match block {
-            "minecraft:bedrock" => Ok(Self::Bedrock),
-            "minecraft:deepslate" => Ok(Self::Deepslate),
-            "minecraft:stone" => Ok(Self::Stone),
-            _ => Err(format!(
-                "'{block}' is outside the {ID} material set (bedrock, deepslate, stone)"
-            )),
-        }
-    }
+pub(super) fn roll([low, high]: [u64; 2], pos: Int3) -> u32 {
+    let [low, high] = nonzero([low ^ coord_seed(pos.x, pos.y, pos.z) as u64, high]);
+    (output(low, high) >> 40) as u32
 }
 
-#[derive(Clone, Copy, Debug)]
-struct Xoroshiro {
-    low: u64,
-    high: u64,
-}
-
-impl Xoroshiro {
-    fn from_words(low: u64, high: u64) -> Self {
-        if low == 0 && high == 0 {
-            Self {
-                low: 0x9e3779b97f4a7c15,
-                high: 0x6a09e667f3bcc909,
-            }
-        } else {
-            Self { low, high }
-        }
-    }
-
-    fn next(&mut self) -> u64 {
-        let result = self
-            .low
-            .wrapping_add(self.high)
-            .rotate_left(17)
-            .wrapping_add(self.low);
-        self.high ^= self.low;
-        self.low = self.low.rotate_left(49) ^ self.high ^ (self.high << 21);
-        self.high = self.high.rotate_left(28);
-        result
-    }
-
-    fn fork_positional(mut self) -> Self {
-        Self {
-            low: self.next(),
-            high: self.next(),
-        }
+fn nonzero([low, high]: [u64; 2]) -> [u64; 2] {
+    if low | high == 0 {
+        [GOLDEN_RATIO, SILVER_RATIO]
+    } else {
+        [low, high]
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Overworld {
-    bedrock: Xoroshiro,
-    deepslate: Xoroshiro,
+fn output(low: u64, high: u64) -> u64 {
+    low.wrapping_add(high).rotate_left(17).wrapping_add(low)
 }
 
-impl Overworld {
-    pub(super) fn new(seed: i64) -> Self {
-        let low = seed as u64 ^ 0x6a09e667f3bcc909;
-        let high = low.wrapping_add(0x9e3779b97f4a7c15);
-        let root =
-            Xoroshiro::from_words(stafford_mix13(low), stafford_mix13(high)).fork_positional();
-        // The positional factory xors the two big-endian words of the MD5
-        // digest of each resource name into its forked seed.
-        Self {
-            bedrock: Xoroshiro::from_words(
-                root.low ^ 0xbbf7928b7bf1d285,
-                root.high ^ 0xc4dc7cf90e1b3b94,
-            )
-            .fork_positional(),
-            deepslate: Xoroshiro::from_words(
-                root.low ^ 0x907ddbc8bae95dcf,
-                root.high ^ 0xcfada31a09f26a63,
-            )
-            .fork_positional(),
-        }
-    }
-
-    pub(super) fn matches(self, pos: Int3, expected: Material) -> bool {
-        pos.y >= -64 && pos.y < 320 && self.material(pos) == expected
-    }
-
-    fn material(self, pos: Int3) -> Material {
-        if in_gradient(self.bedrock, pos, -64, -59) {
-            Material::Bedrock
-        } else if in_gradient(self.deepslate, pos, 0, 8) {
-            Material::Deepslate
-        } else {
-            Material::Stone
-        }
-    }
-}
-
-fn in_gradient(seed: Xoroshiro, pos: Int3, full: i32, empty: i32) -> bool {
-    if pos.y <= full {
-        return true;
-    }
-    if pos.y >= empty {
-        return false;
-    }
-    let low = seed.low ^ coord_seed(pos.x, pos.y, pos.z) as u64;
-    let bits = Xoroshiro::from_words(low, seed.high).next() >> 40;
-    let probability = 1.0 - f64::from(pos.y - full) / f64::from(empty - full);
-    (bits as f64) < probability * f64::from(1 << 24)
+fn fork(low: u64, high: u64) -> [u64; 2] {
+    let [low, high] = nonzero([low, high]);
+    let mixed = high ^ low;
+    [
+        output(low, high),
+        output(
+            low.rotate_left(49) ^ mixed ^ (mixed << 21),
+            mixed.rotate_left(28),
+        ),
+    ]
 }

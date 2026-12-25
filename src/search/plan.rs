@@ -38,6 +38,34 @@ pub struct ScanPlan<'a> {
     pub total_candidates_saturated: bool,
 }
 
+/// Work totals and progress units for a prepared search.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PlanSummary {
+    Tiles {
+        items: usize,
+        candidates: u64,
+        saturated: bool,
+    },
+    OffsetPrefixes {
+        items: usize,
+    },
+}
+
+impl PlanSummary {
+    pub fn total_items(self) -> usize {
+        match self {
+            Self::Tiles { items, .. } | Self::OffsetPrefixes { items } => items,
+        }
+    }
+
+    pub fn progress_unit(self) -> &'static str {
+        match self {
+            Self::Tiles { .. } => "candidates",
+            Self::OffsetPrefixes { .. } => "seed prefixes",
+        }
+    }
+}
+
 /// Sequential view over an immutable [`ScanPlan`].
 #[derive(Clone, Debug)]
 pub struct WorkItems<'plan, 'config> {
@@ -149,6 +177,14 @@ impl<'a> ScanPlan<'a> {
         IntRange {
             start: self.y_start,
             end: self.y_end,
+        }
+    }
+
+    pub(crate) fn summary(&self) -> PlanSummary {
+        PlanSummary::Tiles {
+            items: self.total_items,
+            candidates: self.total_candidates,
+            saturated: self.total_candidates_saturated,
         }
     }
 

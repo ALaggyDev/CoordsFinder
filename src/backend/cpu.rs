@@ -1,4 +1,4 @@
-//! Multithreaded scheduling for CPU scan tiles.
+//! Multithreaded scheduling for CPU work items.
 
 use std::cmp;
 use std::sync::Mutex;
@@ -35,13 +35,37 @@ impl CpuScanner {
         cancelled: &(impl Fn() -> bool + Sync),
         scan_item: impl Fn(&WorkItem, &mut dyn FnMut(Match)) + Sync,
     ) {
+        self.scan_items(
+            plan.total_items(),
+            sink,
+            progress,
+            cancelled,
+            |index, emit| {
+                let item = plan
+                    .work_item(index)
+                    .expect("index is within the tile plan");
+                scan_item(&item, emit);
+                candidate_count(&item).0
+            },
+        );
+    }
+
+    /// Each completed item returns how many candidates or prefixes it covered.
+    pub(crate) fn scan_items(
+        &self,
+        total_items: usize,
+        sink: impl FnMut(&[Match]) + Send,
+        progress: impl FnMut(u64, usize) + Send,
+        cancelled: &(impl Fn() -> bool + Sync),
+        scan_item: impl Fn(usize, &mut dyn FnMut(Match)) -> u64 + Sync,
+    ) {
         let next_item = AtomicUsize::new(0);
 
         // Callbacks are serialized so callers can use ordinary FnMut state and
         // batches from different workers never interleave on stdout.
         let sink = Mutex::new(sink);
         let progress = Mutex::new((progress, 0_u64, 0_usize));
-        let worker_count = cmp::min(self.threads, plan.total_items());
+        let worker_count = cmp::min(self.threads, total_items);
 
         thread::scope(|scope| {
             for _ in 0..worker_count {
@@ -49,21 +73,21 @@ impl CpuScanner {
                     let mut emit = |found| sink.lock().unwrap()(&[found]);
                     while !cancelled() {
                         let work_num = next_item.fetch_add(1, Ordering::Relaxed);
-                        let Some(item) = plan.work_item(work_num) else {
+                        if work_num >= total_items {
                             break;
-                        };
+                        }
 
-                        scan_item(&item, &mut emit);
+                        let covered = scan_item(work_num, &mut emit);
 
-                        // A cancelled partial tile is not counted as complete.
+                        // A cancelled partial item is not counted as complete.
                         if cancelled() {
                             break;
                         }
                         let mut state = progress.lock().unwrap();
-                        let (report, candidates, completed) = &mut *state;
-                        *candidates = candidates.saturating_add(candidate_count(&item).0);
+                        let (report, total_covered, completed) = &mut *state;
+                        *total_covered = total_covered.saturating_add(covered);
                         *completed += 1;
-                        report(*candidates, *completed);
+                        report(*total_covered, *completed);
                     }
                 });
             }

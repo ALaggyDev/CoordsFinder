@@ -284,15 +284,6 @@ fn validate(config: &LegacyConfig) -> Result<(), String> {
     if config.filter.is_empty() && config.offsets.is_empty() {
         return Err("filter or offsets must contain at least one row".to_owned());
     }
-    texture_legacy::prepare_filters(
-        &config.filter,
-        config.algorithm,
-        &config.directions,
-        config.error_tolerance,
-    )?;
-    if !config.offsets.is_empty() {
-        offset_legacy::validate(config.x_range, config.z_range, &config.offsets)?;
-    }
     Ok(())
 }
 

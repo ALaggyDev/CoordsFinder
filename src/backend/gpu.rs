@@ -2,22 +2,17 @@
 
 use std::sync::mpsc;
 
-use crate::rules::texture::gpu::TextureKernel;
+pub use crate::rules::texture::gpu::GpuScanner;
 
-/// GPU scanner created by [`Search::create_gpu`](crate::search::Search::create_gpu).
-pub struct GpuScanner {
+pub(crate) struct GpuDevice {
     pub(crate) device: wgpu::Device,
     pub(crate) queue: wgpu::Queue,
-    pub(crate) kernel: TextureKernel,
     pub(crate) max_workgroups_per_dimension: u32,
-    adapter_info: wgpu::AdapterInfo,
+    pub(crate) adapter_info: wgpu::AdapterInfo,
 }
 
-impl GpuScanner {
-    pub(crate) fn open(
-        required_features: wgpu::Features,
-        make_kernel: impl FnOnce(&wgpu::Device) -> TextureKernel,
-    ) -> Result<Self, String> {
+impl GpuDevice {
+    pub(crate) fn open(required_features: wgpu::Features) -> Result<Self, String> {
         pollster::block_on(async move {
             let instance =
                 wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
@@ -47,45 +42,33 @@ impl GpuScanner {
                 .await
                 .map_err(|error| format!("could not create wgpu device: {error}"))?;
 
-            let kernel = make_kernel(&device);
             Ok(Self {
                 device,
                 queue,
-                kernel,
                 max_workgroups_per_dimension: limits.max_compute_workgroups_per_dimension,
                 adapter_info,
             })
         })
     }
 
-    /// Returns the human-readable name reported by the selected adapter.
-    pub fn adapter_name(&self) -> &str {
-        &self.adapter_info.name
+    pub(crate) fn read_buffer(&self, buffer: &wgpu::Buffer, size: u64) -> Result<Vec<u8>, String> {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        wgpu::util::DownloadBuffer::read_buffer(
+            &self.device,
+            &self.queue,
+            &buffer.slice(..size),
+            move |result| {
+                let result = result
+                    .map(|download| download.to_vec())
+                    .map_err(|error| format!("could not read GPU results: {error}"));
+                let _ = sender.send(result);
+            },
+        );
+        self.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| format!("GPU wait failed: {error}"))?;
+        receiver
+            .recv()
+            .map_err(|_| "GPU result callback did not complete".to_owned())?
     }
-
-    /// Returns the graphics API used by the selected adapter.
-    pub fn adapter_backend(&self) -> wgpu::Backend {
-        self.adapter_info.backend
-    }
-}
-
-pub(crate) fn read_buffer(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    buffer: &wgpu::Buffer,
-    size: u64,
-) -> Result<Vec<u8>, String> {
-    let (sender, receiver) = mpsc::sync_channel(1);
-    wgpu::util::DownloadBuffer::read_buffer(device, queue, &buffer.slice(..size), move |result| {
-        let result = result
-            .map(|download| download.to_vec())
-            .map_err(|error| format!("could not read GPU results: {error}"));
-        let _ = sender.send(result);
-    });
-    device
-        .poll(wgpu::PollType::wait_indefinitely())
-        .map_err(|error| format!("GPU wait failed: {error}"))?;
-    receiver
-        .recv()
-        .map_err(|_| "GPU result callback did not complete".to_owned())?
 }

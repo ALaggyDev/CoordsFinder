@@ -1,14 +1,16 @@
 //! Compiles and searches block displacement observations.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
 use serde::Deserialize;
 
+use crate::backend::cpu::CpuScanner;
 use crate::config::{Edition, SearchSettings};
-use crate::types::Int3;
+use crate::search::plan::ScanPlan;
+use crate::types::{Int3, Match};
 
-use super::{HeadingChecks, validate_java_rule};
+use super::validate_java_rule;
 
 pub(crate) mod legacy;
 pub(crate) mod lifting;
@@ -40,9 +42,10 @@ pub(crate) struct OffsetInfo {
     pub dripstone: bool,
 }
 
-pub(crate) struct Compiled {
-    pub checks: HeadingChecks<OffsetCheck>,
-    pub lifting: Option<lifting::LiftingPlan>,
+pub(crate) struct Search {
+    pub(crate) checks: Vec<Vec<(Int3, OffsetCheck)>>,
+    pub(crate) lifting: Option<lifting::LiftingPlan>,
+    max_errors: i32,
 }
 
 pub(crate) fn compile(
@@ -50,11 +53,11 @@ pub(crate) fn compile(
     edition: Edition,
     rule: Option<&str>,
     settings: &SearchSettings,
-) -> Result<Compiled, String> {
+) -> Result<Search, String> {
     validate_java_rule(rule, ID, "offset", !observations.is_empty(), edition)?;
-    let offsets: Vec<_> = observations
-        .iter()
-        .map(|observation| OffsetInfo {
+    let mut checks = BTreeMap::<Int3, OffsetCheck>::new();
+    for (index, observation) in observations.iter().enumerate() {
+        let offset = OffsetInfo {
             position: observation.pos.into(),
             nibbles: [
                 observation.codes.x,
@@ -65,21 +68,20 @@ pub(crate) fn compile(
                 observation.block.as_str(),
                 "minecraft:pointed_dripstone" | "minecraft:sulfur_spikes"
             ),
-        })
-        .collect();
-    let checks = offsets
-        .iter()
-        .enumerate()
-        .map(|(index, offset)| {
-            let check =
-                OffsetCheck::new(offset).map_err(|error| format!("offsets[{index}]: {error}"))?;
-            Ok((offset.position, check))
-        })
-        .collect::<Result<Vec<_>, String>>()?;
-
-    let lifting = if !observations.is_empty() && settings.max_errors == 0 {
-        // The point evaluator also works outside lifting bounds or with conflicting observations.
-        lifting::LiftingPlan::new(settings, &offsets).ok()
+        };
+        let check =
+            OffsetCheck::new(&offset).map_err(|error| format!("offsets[{index}]: {error}"))?;
+        checks
+            .entry(offset.position)
+            .and_modify(|current| current.intersect(check))
+            .or_insert(check);
+    }
+    let lifting = if settings.max_errors == 0 && !checks.is_empty() {
+        lifting::LiftingPlan::from_checks(
+            settings,
+            checks.iter().map(|(&pos, &check)| (pos, check)),
+        )
+        .ok()
     } else {
         None
     };
@@ -89,11 +91,79 @@ pub(crate) fn compile(
         .map(|&heading| {
             checks
                 .iter()
-                .map(|&(position, check)| (position.rotate_y(heading), check.rotate(heading)))
+                .map(|(&pos, &check)| (pos.rotate_y(heading), check.rotate(heading)))
                 .collect()
         })
         .collect();
-    Ok(Compiled { checks, lifting })
+    Ok(Search {
+        checks,
+        lifting,
+        max_errors: settings.max_errors,
+    })
+}
+
+impl Search {
+    pub(crate) fn legacy(
+        settings: &SearchSettings,
+        offsets: &[OffsetInfo],
+    ) -> Result<Self, String> {
+        Ok(Self {
+            lifting: Some(lifting::LiftingPlan::new(settings, offsets)?),
+            checks: Vec::new(),
+            max_errors: 0,
+        })
+    }
+
+    pub(crate) fn scan_cpu(
+        &self,
+        tiles: Option<&ScanPlan<'_>>,
+        scanner: &CpuScanner,
+        sink: impl FnMut(&[Match]) + Send,
+        progress: impl FnMut(u64, usize) + Send,
+        cancelled: impl Fn() -> bool + Sync,
+    ) {
+        if let Some(lifting) = &self.lifting {
+            lifting.scan(scanner, sink, progress, &cancelled, |column, emit| {
+                let Int3 { x, y, z } = column.start;
+                emit(Match {
+                    x,
+                    y,
+                    z,
+                    mismatches: 0,
+                    direction: column.direction,
+                });
+            });
+            return;
+        }
+        let tiles = tiles.expect("tiled offset search has a tile plan");
+        scanner.scan_tiles(tiles, sink, progress, &cancelled, |tile, emit| {
+            let checks = &self.checks[tile.direction_index];
+            for x in tile.start.x..tile.end.x {
+                'column: for z in tile.start.z..tile.end.z {
+                    if cancelled() {
+                        return;
+                    }
+                    let mut mismatches = 0;
+                    for (offset, check) in checks {
+                        if !check.matches_column(x.wrapping_add(offset.x), z.wrapping_add(offset.z))
+                        {
+                            mismatches += 1;
+                            if mismatches > self.max_errors {
+                                continue 'column;
+                            }
+                        }
+                    }
+                    emit(Match {
+                        x,
+                        y: tile.start.y,
+                        z,
+                        mismatches,
+                        direction: tile.direction,
+                    });
+                }
+            }
+        });
+    }
 }
 
 pub(crate) struct ColumnOffset {
@@ -113,25 +183,29 @@ pub(crate) fn validate_world_bounds(ranges: [Range<i32>; 2]) -> Result<(), Strin
 
 /// Merges exact observations of the same X/Z, even at different heights.
 pub(crate) fn merge_columns(observations: &[OffsetInfo]) -> Result<Vec<ColumnOffset>, String> {
-    let mut groups = HashMap::new();
-    for observation in observations {
-        let OffsetCheck(accepted) = OffsetCheck::new(observation)?;
-        let Int3 { x, z, .. } = observation.position;
-        let masks = groups.entry((x, z)).or_insert([u16::MAX; 3]);
-        for (mask, accepted) in masks.iter_mut().zip(accepted) {
-            *mask &= accepted;
-        }
-        if masks.contains(&0) {
+    let checks = observations
+        .iter()
+        .map(|observation| Ok((observation.position, OffsetCheck::new(observation)?)))
+        .collect::<Result<Vec<_>, String>>()?;
+    merge_column_checks(checks)
+}
+
+fn merge_column_checks(
+    checks: impl IntoIterator<Item = (Int3, OffsetCheck)>,
+) -> Result<Vec<ColumnOffset>, String> {
+    let mut groups = HashMap::<_, OffsetCheck>::new();
+    for (Int3 { x, z, .. }, check) in checks {
+        let merged = groups
+            .entry((x, z))
+            .and_modify(|current| current.intersect(check))
+            .or_insert(check);
+        if merged.0.contains(&0) {
             return Err(format!("contradictory block offsets at ({x}, {z})"));
         }
     }
     Ok(groups
         .into_iter()
-        .map(|((x, z), masks)| ColumnOffset {
-            x,
-            z,
-            check: OffsetCheck(masks),
-        })
+        .map(|((x, z), check)| ColumnOffset { x, z, check })
         .collect())
 }
 
@@ -176,12 +250,21 @@ impl OffsetCheck {
         })
     }
 
+    fn intersect(&mut self, other: Self) {
+        for (mask, accepted) in self.0.iter_mut().zip(other.0) {
+            *mask &= accepted;
+        }
+    }
+
     pub(crate) fn matches(self, pos: Int3) -> bool {
-        let seed = coordinate_seed(pos.x as u32, pos.z as u32);
-        self.0.into_iter().enumerate().all(|(axis, mask)| {
-            let code = (seed >> (16 + axis * 4)) & 15;
-            mask & (1 << code) != 0
-        })
+        self.matches_column(pos.x, pos.z)
+    }
+
+    fn matches_column(self, x: i32, z: i32) -> bool {
+        let seed = coordinate_seed(x as u32, z as u32);
+        let [x, y, z] = self.0;
+        ((x >> ((seed >> 16) & 15)) & (y >> ((seed >> 20) & 15)) & (z >> ((seed >> 24) & 15))) & 1
+            != 0
     }
 }
 

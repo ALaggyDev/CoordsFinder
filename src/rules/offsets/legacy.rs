@@ -1,9 +1,8 @@
 //! Java offset rows from the legacy configuration format.
 
-use crate::config::IntRange;
 use crate::types::Int3;
 
-use super::{OffsetInfo, merge_columns, validate_world_bounds};
+use super::OffsetInfo;
 
 pub(crate) fn parse_row(value: &str) -> Result<OffsetInfo, String> {
     let (position, nibbles) = value
@@ -51,14 +50,4 @@ pub(crate) fn parse_row(value: &str) -> Result<OffsetInfo, String> {
         nibbles,
         dripstone,
     })
-}
-
-pub(crate) fn validate(
-    x: IntRange,
-    z: IntRange,
-    observations: &[OffsetInfo],
-) -> Result<(), String> {
-    validate_world_bounds([x.start..x.end, z.start..z.end])?;
-    merge_columns(observations)?;
-    Ok(())
 }

@@ -1,16 +1,14 @@
 //! Specialized CPU scans for weighted texture masks.
 
-use std::ops::Range;
-
 use crate::backend::cpu::CpuScanner;
 use crate::search::plan::{ScanPlan, WorkItem};
-use crate::types::{Int3, Match};
+use crate::types::Match;
 
-use super::constraints::{CompiledRotation, TextureScan};
-use super::{
+use super::Search;
+use super::constraints::CompiledRotation;
+use super::sampler::{
     Bedrock, Sodium1, Sodium2, TextureAlgorithm, TextureSampler, Vanilla1, Vanilla2, Vanilla3,
 };
-
 // Dispatch outside the candidate loop so each sampler can be inlined.
 macro_rules! sample_with {
     ($algorithm:expr, $run:ident) => {
@@ -25,18 +23,18 @@ macro_rules! sample_with {
     };
 }
 
-impl TextureScan<'_> {
+impl Search {
     pub(crate) fn scan_cpu(
-        self,
+        &self,
+        tiles: Option<&ScanPlan<'_>>,
         scanner: &CpuScanner,
-        plan: &ScanPlan<'_>,
         sink: impl FnMut(&[Match]) + Send,
         progress: impl FnMut(u64, usize) + Send,
         cancelled: impl Fn() -> bool + Sync,
     ) {
         macro_rules! scan {
-            ($sampler:ty) => {
-                scanner.scan_tiles(plan, sink, progress, &cancelled, |item, emit| {
+            ($sampler:ty) => {{
+                let visit = |item: &WorkItem, emit: &mut dyn FnMut(Match)| {
                     let filter = &self.filters.directions[item.direction_index];
                     scan_item::<$sampler>(
                         item,
@@ -46,49 +44,19 @@ impl TextureScan<'_> {
                         &cancelled,
                         emit,
                     );
-                })
-            };
-        }
-        sample_with!(self.algorithm, scan);
-    }
-
-    pub(crate) fn scan_column(
-        self,
-        origin: Int3,
-        heights: Range<i32>,
-        (index, heading): (usize, i32),
-        cancelled: &impl Fn() -> bool,
-        emit: &mut dyn FnMut(Match),
-    ) {
-        let filter = &self.filters.directions[index];
-        if filter.forced_errors > self.max_errors {
-            return;
-        }
-        macro_rules! scan {
-            ($sampler:ty) => {
-                for y in heights {
-                    if cancelled() {
-                        break;
-                    }
-                    let mismatches = count_mismatches::<$sampler>(
-                        origin.x,
-                        y,
-                        origin.z,
-                        &filter.constraints,
-                        filter.forced_errors,
-                        self.max_errors,
+                };
+                if let Some(lifting) = &self.lifting {
+                    lifting.scan(scanner, sink, progress, &cancelled, visit);
+                } else {
+                    scanner.scan_tiles(
+                        tiles.expect("weighted texture search has a tile plan"),
+                        sink,
+                        progress,
+                        &cancelled,
+                        visit,
                     );
-                    if mismatches <= self.max_errors {
-                        emit(Match {
-                            x: origin.x,
-                            y,
-                            z: origin.z,
-                            mismatches,
-                            direction: heading,
-                        });
-                    }
                 }
-            };
+            }};
         }
         sample_with!(self.algorithm, scan);
     }
@@ -139,6 +107,9 @@ fn scan_item<A: TextureSampler>(
                 return;
             }
             for y in item.start.y..item.end.y {
+                if y & 255 == 0 && cancelled() {
+                    return;
+                }
                 let mismatches = count_mismatches::<A>(x, y, z, filter, forced_errors, max_errors);
                 if mismatches <= max_errors {
                     emit(Match {

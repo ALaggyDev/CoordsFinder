@@ -2,8 +2,6 @@
 
 use crate::types::Int3;
 
-use super::TextureAlgorithm;
-
 /// Maximum number of compiled block constraints supported by the GPU layout.
 pub(crate) const MAX_FILTER_COUNT: usize = 256;
 
@@ -31,22 +29,6 @@ pub(crate) struct PreparedFilters {
     pub conflicts_by_direction: Vec<(i32, Vec<Int3>)>,
 }
 
-/// A weighted texture search with acceptance masks compiled for each heading.
-pub(crate) struct PreparedTextures {
-    pub algorithm: TextureAlgorithm,
-    pub filters: PreparedFilters,
-}
-
-impl PreparedTextures {
-    pub(crate) fn with_budget(&self, max_errors: i32) -> TextureScan<'_> {
-        TextureScan {
-            algorithm: self.algorithm,
-            max_errors,
-            filters: &self.filters,
-        }
-    }
-}
-
 impl PreparedFilters {
     /// Describes masks that can never match and consume the error budget.
     pub(crate) fn warning(&self) -> Option<String> {
@@ -70,11 +52,4 @@ impl PreparedFilters {
             "combined observations create forced block errors ({details})"
         ))
     }
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct TextureScan<'a> {
-    pub(crate) algorithm: TextureAlgorithm,
-    pub(crate) max_errors: i32,
-    pub(crate) filters: &'a PreparedFilters,
 }

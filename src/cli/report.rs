@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use coordsfinder::config::ScanOrder;
-use coordsfinder::search::{InputFormat, Search, plan::ScanPlan};
+use coordsfinder::search::{InputFormat, Search, plan::PlanSummary};
 use coordsfinder::types::Match;
 
 pub(super) struct Reporter {
@@ -117,16 +117,24 @@ impl Reporter {
     }
 }
 
-pub(super) fn describe_plan(label: &str, plan: &ScanPlan<'_>) -> String {
-    let candidates = if plan.total_candidates_saturated {
-        format!(">= {} (display saturated)", plan.total_candidates)
-    } else {
-        plan.total_candidates.to_string()
-    };
-    format!(
-        "{label} plan has {} work items and {candidates} candidates.",
-        plan.total_items()
-    )
+pub(super) fn describe_plan(label: &str, plan: PlanSummary) -> String {
+    match plan {
+        PlanSummary::Tiles {
+            items,
+            candidates,
+            saturated,
+        } => {
+            let candidates = if saturated {
+                format!(">= {candidates} (display saturated)")
+            } else {
+                candidates.to_string()
+            };
+            format!("{label} plan has {items} work items and {candidates} candidates.")
+        }
+        PlanSummary::OffsetPrefixes { items } => format!(
+            "CPU bit lifting uses {items} low-16-bit X work items. Tile order does not apply."
+        ),
+    }
 }
 
 pub(super) fn describe_search(search: &Search) -> String {

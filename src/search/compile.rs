@@ -3,17 +3,15 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
-
 use super::combined::Combined;
-use super::{Checks, Execution, InputFormat, Search, SearchInfo};
+use super::execution::Execution;
+use super::{InputFormat, Search, SearchInfo};
 use crate::config::{
-    Edition, IntRange, SearchSettings, TileSize,
+    Edition, IntRange, SearchSettings,
     legacy::{self, LegacyConfig},
     schema_v2,
 };
-use crate::rules::texture::{constraints::PreparedTextures, faces, legacy::prepare_filters};
-use crate::rules::{gradient, offsets};
+use crate::rules::{gradient, offsets, texture};
 
 impl Search {
     pub fn load(path: impl AsRef<Path>) -> Result<Self, String> {
@@ -28,19 +26,14 @@ impl Search {
         let source = source.as_ref();
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         match detect_format(text, source) {
-            InputFormat::Legacy => Self::from_legacy(legacy::parse(text, source)?),
+            InputFormat::Legacy => Self::from_legacy(legacy::parse(text, source)?)
+                .map_err(|error| format!("{}: {error}", source.display())),
             format => Self::v2(text, source.to_owned(), format)
                 .map_err(|error| format!("{}: {error}", source.display())),
         }
     }
 
     pub(crate) fn from_legacy(config: LegacyConfig) -> Result<Self, String> {
-        let filters = prepare_filters(
-            &config.filter,
-            config.algorithm,
-            &config.directions,
-            config.error_tolerance,
-        )?;
         let resolves_height = !config.filter.is_empty();
         let mut settings = SearchSettings::from(&config);
         if !resolves_height {
@@ -59,15 +52,10 @@ impl Search {
             gradient_observations: 0,
             resolves_height,
         };
-        let checks = Checks::Textures(PreparedTextures {
-            algorithm: config.algorithm,
-            filters,
-        });
-        let execution = if config.offsets.is_empty() {
-            Execution::Tiles(checks)
+        let execution = if resolves_height {
+            Execution::Texture(texture::Search::legacy(&settings, &config)?)
         } else {
-            let offsets = offsets::lifting::LiftingPlan::new(&settings, &config.offsets)?;
-            Execution::Lifted { offsets, checks }
+            Execution::Offset(offsets::Search::legacy(&settings, &config.offsets)?)
         };
         Ok(Self {
             settings,
@@ -77,27 +65,11 @@ impl Search {
     }
 
     fn v2(text: &str, source_path: PathBuf, format: InputFormat) -> Result<Self, String> {
-        #[derive(Deserialize)]
-        struct Header {
-            schema: u32,
-        }
-
-        type ParseDocument = fn(&str) -> Result<schema_v2::Document, String>;
-        let (header, deserialize): (Header, ParseDocument) = match format {
-            InputFormat::Json => (
-                serde_json::from_str(text).map_err(|error| error.to_string())?,
-                |text| serde_json::from_str(text).map_err(|error| error.to_string()),
-            ),
-            InputFormat::Toml => (
-                toml::from_str(text).map_err(|error| error.to_string())?,
-                |text| toml::from_str(text).map_err(|error| error.to_string()),
-            ),
+        let document: schema_v2::Document = match format {
+            InputFormat::Json => serde_json::from_str(text).map_err(|error| error.to_string())?,
+            InputFormat::Toml => toml::from_str(text).map_err(|error| error.to_string())?,
             InputFormat::Legacy => unreachable!(),
         };
-        if header.schema != 2 {
-            return Err(format!("unsupported schema {}; expected 2", header.schema));
-        }
-        let document = deserialize(text)?;
         Self::compile(document, source_path, format)
     }
 
@@ -114,7 +86,6 @@ impl Search {
             gradients,
             ..
         } = &document;
-        debug_assert_eq!(document.schema, 2);
         if faces.is_empty() && offsets.is_empty() && gradients.is_empty() {
             return Err("add at least one face, offset, or gradient observation".to_owned());
         }
@@ -123,67 +94,37 @@ impl Search {
         }
         let resolves_height = !faces.is_empty() || !gradients.is_empty();
         document.validate_blocks()?;
-        let mut settings = SearchSettings {
-            order: search.order,
-            headings: search.headings.clone(),
-            max_errors: search.max_errors,
-            x_range: range("x_range", search.x_range)?,
-            y_range: range("y_range", search.y_range.unwrap_or([0, 1]))?,
-            z_range: range("z_range", search.z_range)?,
-            cpu_tile_size: TileSize { x: 128, z: 128 },
-            gpu_tile_size: TileSize { x: 8192, z: 8192 },
-            verbose: search.verbose,
-        };
-        if resolves_height && search.y_range.is_none() {
-            return Err("search.y_range is required for face or gradient observations".to_owned());
-        }
-        if !resolves_height {
-            settings.y_range = IntRange { start: 0, end: 1 };
-        }
-        if search.max_errors < 0 {
-            return Err("search.max_errors must be non-negative".to_owned());
-        }
-        validate_headings(&search.headings)?;
-        if let Some([x, z]) = search.cpu_tile_size {
-            settings.cpu_tile_size = tile_size("cpu_tile_size", x, z)?;
-        }
-        if let Some([x, z]) = search.gpu_tile_size {
-            settings.gpu_tile_size = tile_size("gpu_tile_size", x, z)?;
-        }
+        let settings = search.compile(resolves_height)?;
 
-        let faces_plan = faces::compile(
+        let textures = texture::compile(
             faces,
             game.edition,
             game.texture_rule.as_deref(),
             &settings.headings,
-            offsets.is_empty() && gradients.is_empty(),
         )?;
-        let offsets_plan = offsets::compile(
+        let offset_search = offsets::compile(
             offsets,
             game.edition,
             game.offset_rule.as_deref(),
             &settings,
         )?;
-        let gradient_checks = gradient::compile(
+        let gradient_search = gradient::compile(
             gradients,
             game.edition,
             game.gradient_rule.as_deref(),
             game.world_seed,
-            &settings.headings,
+            &settings,
         )?;
-        let execution = match faces_plan {
-            faces::Compiled::Weighted(textures) => Execution::Tiles(Checks::Textures(textures)),
-            faces::Compiled::Checks(face_checks) => {
-                let checks = Checks::Combined(Combined::new(
-                    face_checks,
-                    offsets_plan.checks,
-                    gradient_checks,
-                ));
-                match offsets_plan.lifting {
-                    Some(offsets) => Execution::Lifted { offsets, checks },
-                    None => Execution::Tiles(checks),
-                }
-            }
+        let execution = match (textures, offsets.is_empty(), gradient_search) {
+            (Some(textures), true, None) => Execution::Texture(textures.into_search(&settings)),
+            (None, false, None) => Execution::Offset(offset_search),
+            (None, true, Some(gradient)) => Execution::Gradient(gradient),
+            (textures, _, gradient) => Execution::Mixed(Combined::new(
+                textures,
+                offset_search,
+                gradient,
+                settings.max_errors,
+            )),
         };
         let info = SearchInfo {
             source: source_path,
@@ -237,32 +178,4 @@ fn detect_format(text: &str, source: &Path) -> InputFormat {
     } else {
         InputFormat::Legacy
     }
-}
-
-fn range(name: &str, [start, end]: [i32; 2]) -> Result<IntRange, String> {
-    if start >= end {
-        return Err(format!("search.{name} must have start < end (exclusive)"));
-    }
-    Ok(IntRange { start, end })
-}
-
-fn tile_size(name: &str, x: i32, z: i32) -> Result<TileSize, String> {
-    if x <= 0 || z <= 0 {
-        return Err(format!("search.{name} dimensions must be positive"));
-    }
-    Ok(TileSize { x, z })
-}
-
-fn validate_headings(headings: &[i32]) -> Result<(), String> {
-    if headings.is_empty() {
-        return Err("search.headings must contain at least one heading".to_owned());
-    }
-    for (index, heading) in headings.iter().enumerate() {
-        if !matches!(heading, 0 | 90 | 180 | 270) || headings[..index].contains(heading) {
-            return Err(format!(
-                "search.headings contains an invalid or duplicate heading {heading}"
-            ));
-        }
-    }
-    Ok(())
 }

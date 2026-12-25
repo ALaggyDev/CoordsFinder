@@ -2,16 +2,17 @@
 
 use std::collections::BTreeMap;
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer, de::Error};
 
-use super::{Edition, ScanOrder};
+use super::{Edition, IntRange, ScanOrder, SearchSettings, TileSize};
 use crate::rules::texture::faces::FaceObservation;
 use crate::rules::{gradient, offsets};
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Document {
-    pub schema: u32,
+    #[serde(rename = "schema", deserialize_with = "require_v2")]
+    _schema: (),
     pub game: Game,
     pub search: Settings,
     #[serde(default)]
@@ -20,6 +21,15 @@ pub(crate) struct Document {
     pub offsets: Vec<offsets::Observation>,
     #[serde(default)]
     pub gradients: Vec<gradient::Observation>,
+}
+
+fn require_v2<'de, D: Deserializer<'de>>(input: D) -> Result<(), D::Error> {
+    match u32::deserialize(input)? {
+        2 => Ok(()),
+        version => Err(D::Error::custom(format!(
+            "unsupported schema {version}; expected 2"
+        ))),
+    }
 }
 
 impl Document {
@@ -102,4 +112,64 @@ pub(crate) struct Settings {
 
 fn default_headings() -> Vec<i32> {
     vec![0]
+}
+
+impl Settings {
+    pub(crate) fn compile(&self, resolves_height: bool) -> Result<SearchSettings, String> {
+        let x_range = range("x_range", self.x_range)?;
+        let y_range = range("y_range", self.y_range.unwrap_or([0, 1]))?;
+        let z_range = range("z_range", self.z_range)?;
+        if resolves_height && self.y_range.is_none() {
+            return Err("search.y_range is required for face or gradient observations".to_owned());
+        }
+        if self.max_errors < 0 {
+            return Err("search.max_errors must be non-negative".to_owned());
+        }
+        validate_headings(&self.headings)?;
+        let [cpu_x, cpu_z] = self.cpu_tile_size.unwrap_or([128, 128]);
+        let [gpu_x, gpu_z] = self.gpu_tile_size.unwrap_or([8192, 8192]);
+        Ok(SearchSettings {
+            order: self.order,
+            headings: self.headings.clone(),
+            max_errors: self.max_errors,
+            x_range,
+            y_range: if resolves_height {
+                y_range
+            } else {
+                IntRange { start: 0, end: 1 }
+            },
+            z_range,
+            cpu_tile_size: tile_size("cpu_tile_size", cpu_x, cpu_z)?,
+            gpu_tile_size: tile_size("gpu_tile_size", gpu_x, gpu_z)?,
+            verbose: self.verbose,
+        })
+    }
+}
+
+fn range(name: &str, [start, end]: [i32; 2]) -> Result<IntRange, String> {
+    if start >= end {
+        return Err(format!("search.{name} must have start < end (exclusive)"));
+    }
+    Ok(IntRange { start, end })
+}
+
+fn tile_size(name: &str, x: i32, z: i32) -> Result<TileSize, String> {
+    if x <= 0 || z <= 0 {
+        return Err(format!("search.{name} dimensions must be positive"));
+    }
+    Ok(TileSize { x, z })
+}
+
+fn validate_headings(headings: &[i32]) -> Result<(), String> {
+    if headings.is_empty() {
+        return Err("search.headings must contain at least one heading".to_owned());
+    }
+    for (index, heading) in headings.iter().enumerate() {
+        if !matches!(heading, 0 | 90 | 180 | 270) || headings[..index].contains(heading) {
+            return Err(format!(
+                "search.headings contains an invalid or duplicate heading {heading}"
+            ));
+        }
+    }
+    Ok(())
 }

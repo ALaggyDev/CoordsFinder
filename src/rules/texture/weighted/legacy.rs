@@ -4,9 +4,9 @@ use std::collections::HashMap;
 
 use crate::types::{Int3, rotate_xz};
 
+use super::super::faces::Face;
 use super::TextureAlgorithm;
 use super::constraints::{CompiledRotation, MAX_FILTER_COUNT, PreparedDirection, PreparedFilters};
-use super::faces::Face;
 use super::models::{netherrack_turn, visible_four_way};
 
 /// How a configured texture observation is interpreted.
@@ -305,8 +305,9 @@ pub(crate) fn prepare_filters(
 
 #[cfg(test)]
 mod tests {
+    use super::super::models::NETHERRACK_FACE_ROTATIONS;
     use super::*;
-    use crate::rules::texture::{get_texture, models::NETHERRACK_FACE_ROTATIONS};
+    use crate::rules::texture::get_texture;
 
     #[test]
     fn bedrock_rejects_java_face_mappings() {
