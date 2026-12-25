@@ -1,11 +1,11 @@
-//! Shared acceptance masks for the CPU and wgpu texture kernels.
+//! Legacy texture mask preparation and validation.
 
 use crate::types::Int3;
 
-/// Maximum number of compiled block constraints supported by the GPU layout.
+/// Maximum number of compiled block constraints accepted by legacy filters.
 pub(crate) const MAX_FILTER_COUNT: usize = 256;
 
-/// One preprocessed block constraint consumed by both scan backends.
+/// One preprocessed block constraint consumed by legacy filter compilation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct CompiledRotation {
     pub x: i32,

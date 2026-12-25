@@ -13,14 +13,14 @@ TOML and JSON use the same field names. Start with the runnable [TOML example](.
 | `game.offset_rule` | Required when `offsets` is present and nonempty. |
 | `game.gradient_rule` | Required when `gradients` is present and nonempty. |
 | `game.world_seed` | Signed 64-bit world seed required by Java Overworld gradient rules. |
-| `search.x_range`, `y_range`, `z_range` | Two integers `[start, end]`. The end is exclusive. An offset-only search may omit `y_range` and reports Y as `?`. |
+| `search.x_range`, `y_range`, `z_range` | Two integers `[start, end]`. The end is exclusive. `y_range` may also be a single integer `y`, equivalent to `[y, y + 1]`. An offset-only search may omit `y_range` and reports Y as `?`. |
 | `search.headings` | Unique headings from `0`, `90`, `180`, `270`. Defaults to `[0]`. |
 | `search.max_errors` | Maximum number of mismatching block positions, across all observation types. Defaults to `0`. |
 | `search.order` | `linear` (default), `spiral`, or `reverse-spiral`. |
 | `search.cpu_tile_size`, `gpu_tile_size` | Optional `[x, z]` tile dimensions. Default to `[128, 128]` and `[8192, 8192]`. |
 | `search.verbose` | Set to `true` for progress after every work item. |
 
-Each observation uses `pos = [x, y, z]` relative to one reference block and a namespaced `block` identifier. Gradient observations use an absolute world Y instead of a relative Y offset. Observations of the same position use the same block name. One position consumes at most one error, even if several checks at that position fail.
+Each observation uses `pos = [x, y, z]` relative to one reference block and a namespaced `block` identifier. Observations of the same position use the same block name. One position consumes at most one error, even if several checks at that position fail.
 
 Heading `0` uses screenshot-local coordinates as entered. Heading `90` maps `(x, z)` to `(-z, x)` and rotates local north to world east. Sides keep their in-plane angle. A 90° heading adds 90° to an up-face turn and subtracts it from a down-face turn. Horizontal offsets rotate with the positions.
 
@@ -49,7 +49,7 @@ With `max_errors = 0` and X/Z bounds within the Minecraft world border, the CPU 
 
 ## Gradients
 
-Choose the boundary visible in the screenshot once in `game.gradient_rule`. Each `[[gradients]]` row names the observed block, its relative X and Z, and its absolute Y.
+Choose the boundary visible in the screenshot once in `game.gradient_rule`. Each `[[gradients]]` row names the observed block and its relative position. The rule evaluates the observed block at the resulting absolute world Y, so gradient observations constrain the candidate origin Y. When `max_errors = 0`, the search Y range is narrowed automatically to heights compatible with the gradient observations.
 
 | Rule | Materials | Randomized heights |
 | --- | --- | --- |
@@ -72,8 +72,8 @@ At the bedrock floor, a deepslate observation means deepslate is visible where t
     "y_range": [-60, -59],
     "z_range": [0, 40]
   },
-  "gradients": [{ "pos": [0, -60, 0], "block": "minecraft:bedrock" }]
+  "gradients": [{ "pos": [0, 0, 0], "block": "minecraft:bedrock" }]
 }
 ```
 
-Bedrock Edition currently supports texture observations. OptiFine, offset and gradient rules, and larger texture constraints that exceed the shader's 256-block limit use the CPU. `--backend auto` selects a compatible backend.
+Bedrock Edition currently supports texture observations. Weighted texture, offset, and gradient rules can use the CPU or wgpu backend, individually or combined. OptiFine Natural Textures use the CPU. `--backend auto` selects a compatible backend.

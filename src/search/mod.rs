@@ -7,16 +7,18 @@ use crate::config::{Edition, SearchSettings};
 use crate::rules::{gradient, offsets, texture};
 use crate::types::Match;
 
-use execution::Execution;
+use engine::CompiledSearch;
 use plan::{ScanPlan, plan_search};
 
-pub use crate::rules::texture::gpu::GpuPlan;
-pub use execution::CpuPlan;
+pub use engine::CpuPlan;
+pub use gpu::GpuPlan;
 
-mod combined;
+mod checks;
 mod compile;
-mod execution;
+mod engine;
+pub mod gpu;
 pub mod plan;
+mod work;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum InputFormat {
@@ -46,7 +48,7 @@ pub struct SearchInfo {
 pub struct Search {
     settings: SearchSettings,
     info: SearchInfo,
-    execution: Execution,
+    compiled: CompiledSearch,
 }
 
 impl Search {
@@ -68,22 +70,22 @@ impl Search {
     }
 
     pub fn warning(&self) -> Option<String> {
-        self.execution.warning()
+        self.compiled.warning()
     }
 
     /// Prepares the CPU traversal and exposes its progress totals.
     pub fn prepare_cpu(&self) -> Result<CpuPlan<'_>, String> {
-        self.execution.prepare_cpu(&self.settings)
+        self.compiled.prepare_cpu(&self.settings)
     }
 
     /// Validates and prepares the GPU traversal without opening an adapter.
     pub fn prepare_gpu(&self) -> Result<GpuPlan<'_>, String> {
-        self.execution.prepare_gpu(&self.settings)
+        self.compiled.prepare_gpu(&self.settings)
     }
 
     /// CPU bit lifting schedules X seed prefixes in place of spatial tiles.
     pub fn lift_work_items(&self) -> Option<usize> {
-        self.execution.lift_work_items()
+        self.compiled.lift_work_items()
     }
 
     /// Describes the configured CPU tiles. Use prepare_cpu for the selected traversal.

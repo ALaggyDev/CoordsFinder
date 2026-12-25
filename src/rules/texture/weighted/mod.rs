@@ -2,16 +2,12 @@
 
 use std::collections::BTreeMap;
 
-use crate::config::{SearchSettings, legacy::LegacyConfig};
-use crate::rules::offsets::lifting::LiftingPlan;
 use crate::types::Int3;
 
-use self::constraints::{CompiledRotation, PreparedDirection, PreparedFilters};
-use super::{Check, faces::FaceObservation};
+use super::Check;
+use super::faces::FaceObservation;
 
-mod constraints;
-mod cpu;
-pub(crate) mod gpu;
+pub(crate) mod constraints;
 pub(crate) mod legacy;
 mod models;
 mod sampler;
@@ -49,6 +45,39 @@ pub(super) fn compile(
 }
 
 impl Compiled {
+    pub(super) fn warning(&self, headings: &[i32]) -> Option<String> {
+        let conflicts_by_direction: Vec<_> = headings
+            .iter()
+            .zip(&self.masks)
+            .filter_map(|(&heading, masks)| {
+                let conflicts: Vec<_> = masks
+                    .iter()
+                    .filter(|(_, accepted)| *accepted == 0)
+                    .map(|(pos, _)| *pos)
+                    .collect();
+                (!conflicts.is_empty()).then_some((heading, conflicts))
+            })
+            .collect();
+        if conflicts_by_direction.is_empty() {
+            return None;
+        }
+        let details = conflicts_by_direction
+            .iter()
+            .map(|(direction, offsets)| {
+                let offsets = offsets
+                    .iter()
+                    .map(|offset| format!("({}, {}, {})", offset.x, offset.y, offset.z))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("direction {direction}: {offsets}")
+            })
+            .collect::<Vec<_>>()
+            .join("; ");
+        Some(format!(
+            "combined observations create forced block errors ({details})"
+        ))
+    }
+
     pub(super) fn into_checks(self) -> Vec<Vec<(Int3, Check)>> {
         let algorithm = self.algorithm;
         self.masks
@@ -68,83 +97,5 @@ impl Compiled {
                     .collect()
             })
             .collect()
-    }
-
-    pub(super) fn into_search(self, settings: &SearchSettings) -> Search {
-        let full_mask = if self.algorithm == TextureAlgorithm::Bedrock {
-            0xf
-        } else {
-            u16::MAX
-        };
-        let mut conflicts_by_direction = Vec::new();
-        let directions = settings
-            .headings
-            .iter()
-            .zip(self.masks)
-            .map(|(&heading, masks)| {
-                let mut constraints = Vec::new();
-                let mut conflicts = Vec::new();
-                for (pos, accepted_indices) in masks {
-                    match accepted_indices {
-                        0 => conflicts.push(pos),
-                        mask if mask == full_mask => {}
-                        _ => constraints.push(CompiledRotation {
-                            x: pos.x,
-                            y: pos.y,
-                            z: pos.z,
-                            accepted_indices,
-                        }),
-                    }
-                }
-                let forced_errors = conflicts.len() as i32;
-                if !conflicts.is_empty() {
-                    conflicts_by_direction.push((heading, conflicts));
-                }
-                constraints.sort_by_key(|item| item.accepted_indices.count_ones());
-                PreparedDirection {
-                    constraints,
-                    forced_errors,
-                }
-            })
-            .collect();
-        Search {
-            algorithm: self.algorithm,
-            filters: PreparedFilters {
-                directions,
-                conflicts_by_direction,
-            },
-            max_errors: settings.max_errors,
-            lifting: None,
-        }
-    }
-}
-
-pub(crate) struct Search {
-    algorithm: TextureAlgorithm,
-    pub(super) filters: PreparedFilters,
-    max_errors: i32,
-    pub(super) lifting: Option<LiftingPlan>,
-}
-
-impl Search {
-    pub(super) fn legacy(settings: &SearchSettings, config: &LegacyConfig) -> Result<Self, String> {
-        let filters = legacy::prepare_filters(
-            &config.filter,
-            config.algorithm,
-            &config.directions,
-            config.error_tolerance,
-        )?;
-        // Legacy offsets are exact, even when the texture masks have an error budget.
-        let lifting = if config.offsets.is_empty() {
-            None
-        } else {
-            Some(LiftingPlan::new(settings, &config.offsets)?)
-        };
-        Ok(Self {
-            algorithm: config.algorithm,
-            filters,
-            max_errors: settings.max_errors,
-            lifting,
-        })
     }
 }

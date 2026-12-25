@@ -5,10 +5,8 @@ use std::ops::Range;
 
 use serde::Deserialize;
 
-use crate::backend::cpu::CpuScanner;
 use crate::config::{Edition, SearchSettings};
-use crate::search::plan::ScanPlan;
-use crate::types::{Int3, Match};
+use crate::types::Int3;
 
 use super::validate_java_rule;
 
@@ -19,7 +17,7 @@ pub(crate) const ID: &str = "java/block-offset-v1";
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Observation {
+pub(crate) struct OffsetObservation {
     pub pos: [i32; 3],
     pub block: String,
     pub codes: Codes,
@@ -42,18 +40,17 @@ pub(crate) struct OffsetInfo {
     pub dripstone: bool,
 }
 
-pub(crate) struct Search {
+pub(crate) struct Compiled {
     pub(crate) checks: Vec<Vec<(Int3, OffsetCheck)>>,
     pub(crate) lifting: Option<lifting::LiftingPlan>,
-    max_errors: i32,
 }
 
 pub(crate) fn compile(
-    observations: &[Observation],
+    observations: &[OffsetObservation],
     edition: Edition,
     rule: Option<&str>,
     settings: &SearchSettings,
-) -> Result<Search, String> {
+) -> Result<Compiled, String> {
     validate_java_rule(rule, ID, "offset", !observations.is_empty(), edition)?;
     let mut checks = BTreeMap::<Int3, OffsetCheck>::new();
     for (index, observation) in observations.iter().enumerate() {
@@ -95,75 +92,7 @@ pub(crate) fn compile(
                 .collect()
         })
         .collect();
-    Ok(Search {
-        checks,
-        lifting,
-        max_errors: settings.max_errors,
-    })
-}
-
-impl Search {
-    pub(crate) fn legacy(
-        settings: &SearchSettings,
-        offsets: &[OffsetInfo],
-    ) -> Result<Self, String> {
-        Ok(Self {
-            lifting: Some(lifting::LiftingPlan::new(settings, offsets)?),
-            checks: Vec::new(),
-            max_errors: 0,
-        })
-    }
-
-    pub(crate) fn scan_cpu(
-        &self,
-        tiles: Option<&ScanPlan<'_>>,
-        scanner: &CpuScanner,
-        sink: impl FnMut(&[Match]) + Send,
-        progress: impl FnMut(u64, usize) + Send,
-        cancelled: impl Fn() -> bool + Sync,
-    ) {
-        if let Some(lifting) = &self.lifting {
-            lifting.scan(scanner, sink, progress, &cancelled, |column, emit| {
-                let Int3 { x, y, z } = column.start;
-                emit(Match {
-                    x,
-                    y,
-                    z,
-                    mismatches: 0,
-                    direction: column.direction,
-                });
-            });
-            return;
-        }
-        let tiles = tiles.expect("tiled offset search has a tile plan");
-        scanner.scan_tiles(tiles, sink, progress, &cancelled, |tile, emit| {
-            let checks = &self.checks[tile.direction_index];
-            for x in tile.start.x..tile.end.x {
-                'column: for z in tile.start.z..tile.end.z {
-                    if cancelled() {
-                        return;
-                    }
-                    let mut mismatches = 0;
-                    for (offset, check) in checks {
-                        if !check.matches_column(x.wrapping_add(offset.x), z.wrapping_add(offset.z))
-                        {
-                            mismatches += 1;
-                            if mismatches > self.max_errors {
-                                continue 'column;
-                            }
-                        }
-                    }
-                    emit(Match {
-                        x,
-                        y: tile.start.y,
-                        z,
-                        mismatches,
-                        direction: tile.direction,
-                    });
-                }
-            }
-        });
-    }
+    Ok(Compiled { checks, lifting })
 }
 
 pub(crate) struct ColumnOffset {

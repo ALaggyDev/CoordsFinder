@@ -1,4 +1,5 @@
 use coordsfinder::backend::cpu::CpuScanner;
+use coordsfinder::config::IntRange;
 use coordsfinder::search::{InputFormat, Search, plan::PlanSummary};
 use coordsfinder::types::Match;
 
@@ -110,7 +111,7 @@ x_range = [0, 40]
 y_range = [-60, -59]
 z_range = [0, 40]
 [[gradients]]
-pos = [0, -60, 0]
+pos = [0, 0, 0]
 block = "minecraft:bedrock"
 "#,
         "gradient.toml",
@@ -148,10 +149,9 @@ fn gradient_height_limits_preserve_material_precedence() {
         ),
         ("java/deepslate-transition-v3", "stone", 319, &[110, 0]),
     ] {
-        for (offset, &expected_count) in expected.iter().enumerate() {
-            let y = start + offset as i32;
-            let input = format!(
-                r#"
+        let end = start + expected.len() as i32;
+        let input = format!(
+            r#"
 schema = 2
 [game]
 edition = "java"
@@ -160,17 +160,19 @@ gradient_rule = "{rule}"
 world_seed = -104729
 [search]
 x_range = [-5, 6]
-y_range = [{y}, {}]
+y_range = [{start}, {end}]
 z_range = [-4, 6]
 [[gradients]]
-pos = [0, {y}, 0]
+pos = [0, 0, 0]
 block = "minecraft:{block}"
-"#,
-                y + 1
-            );
-            let search = Search::parse(&input, "gradient.toml").unwrap();
-            assert_eq!(matches(&search).len(), expected_count, "{block} at Y={y}");
+"#
+        );
+        let search = Search::parse(&input, "gradient.toml").unwrap();
+        let mut counts = vec![0; expected.len()];
+        for found in matches(&search) {
+            counts[(found.y - start) as usize] += 1;
         }
+        assert_eq!(counts, expected, "{block}, starting at Y={start}");
     }
 }
 
@@ -185,21 +187,39 @@ gradient_rule = "java/bedrock-floor-v3"
 world_seed = -104729
 [search]
 x_range = [-5, 6]
-y_range = [-62, -61]
+y_range = [-65, 9]
 z_range = [-4, 6]
 [[gradients]]
-pos = [0, -62, 0]
+pos = [0, 0, 0]
 block = "minecraft:deepslate"
 "#;
     let floor = Search::parse(input, "floor.toml").unwrap();
-    assert_eq!(matches(&floor).len(), 31);
+    let floor_matches = matches(&floor);
+    assert!(
+        floor_matches
+            .iter()
+            .all(|found| (-63..=0).contains(&found.y))
+    );
+    assert_eq!(
+        floor_matches.iter().filter(|found| found.y == -62).count(),
+        31
+    );
 
-    let transition = input
-        .replace("java/bedrock-floor-v3", "java/deepslate-transition-v3")
-        .replace("pos = [0, -62, 0]", "pos = [0, 3, 0]")
-        .replace("y_range = [-62, -61]", "y_range = [3, 4]");
+    let transition = input.replace("java/bedrock-floor-v3", "java/deepslate-transition-v3");
     let search = Search::parse(&transition, "transition.toml").unwrap();
-    assert_eq!(matches(&search).len(), 60);
+    let transition_matches = matches(&search);
+    assert!(
+        transition_matches
+            .iter()
+            .all(|found| (-59..=7).contains(&found.y))
+    );
+    assert_eq!(
+        transition_matches
+            .iter()
+            .filter(|found| found.y == 3)
+            .count(),
+        60
+    );
 
     for (config, unsupported) in [(input, "stone"), (transition.as_str(), "bedrock")] {
         let wrong_material =
@@ -212,6 +232,49 @@ block = "minecraft:deepslate"
             "{error}"
         );
     }
+}
+
+#[test]
+fn gradient_observations_use_relative_y_and_prune_feasible_height_range() {
+    let input = r#"
+schema = 2
+[game]
+edition = "java"
+game_version = "1.21.11"
+gradient_rule = "java/bedrock-floor-v3"
+world_seed = 12345
+[search]
+x_range = [0, 1]
+y_range = [-100, 100]
+z_range = [0, 1]
+[[gradients]]
+pos = [0, 3, 0]
+block = "minecraft:bedrock"
+"#;
+    let search = Search::parse(input, "gradient.toml").unwrap();
+    assert_eq!(
+        search.settings().y_range,
+        IntRange {
+            start: -67,
+            end: -62
+        }
+    );
+
+    let shorthand = input
+        .replace("pos = [0, 3, 0]", "pos = [0, 0, 0]")
+        .replace("y_range = [-100, 100]", "y_range = -64");
+    let search = Search::parse(&shorthand, "gradient.toml").unwrap();
+    assert_eq!(
+        search.settings().y_range,
+        IntRange {
+            start: -64,
+            end: -63
+        }
+    );
+
+    let impossible = input.replace("y_range = [-100, 100]", "y_range = [10, 20]");
+    let error = Search::parse(&impossible, "gradient.toml").err().unwrap();
+    assert!(error.contains("do not match any Y"), "{error}");
 }
 
 #[test]
@@ -304,7 +367,9 @@ codes = { x = 2, z = 10 }
     );
 
     let strict = Search::parse(
-        &input.replace("max_errors = 1", "max_errors = 0"),
+        &input
+            .replace("max_errors = 1", "max_errors = 0")
+            .replace("y_range = [-59, -58]", "y_range = [-60, -59]"),
         "combined.toml",
     )
     .unwrap();

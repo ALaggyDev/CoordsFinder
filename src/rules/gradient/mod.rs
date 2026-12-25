@@ -1,14 +1,12 @@
-//! Compiles and searches one terrain boundary.
+//! Compiles observations for one terrain boundary.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
 
 use serde::Deserialize;
 
-use crate::backend::cpu::CpuScanner;
 use crate::config::{Edition, SearchSettings};
-use crate::search::plan::ScanPlan;
-use crate::types::{Int3, Match};
+use crate::types::Int3;
 
 mod overworld;
 
@@ -19,31 +17,78 @@ pub(crate) const RULE_IDS: [&str; 2] = [BEDROCK_FLOOR, DEEPSLATE_TRANSITION];
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Observation {
+pub(crate) struct GradientObservation {
     pub pos: [i32; 3],
     pub block: String,
 }
 
-/// A compiled observation at its absolute world Y, carried by the check position.
 #[derive(Clone, Copy)]
 pub(crate) struct Check {
-    cutoff: u32,
-    filled: bool,
+    pub(crate) filled: bool,
 }
 
-pub(crate) struct Search {
+pub(crate) struct Evaluator {
     rng_state: [u64; 2],
+    boundary: Boundary,
+}
+
+pub(crate) struct Compiled {
+    pub(crate) evaluator: Evaluator,
     pub(crate) checks: Vec<Vec<(Int3, Check)>>,
-    max_errors: i32,
+}
+
+/// Compiled absolute-height rules for one terrain boundary.
+struct Boundary {
+    layer: Range<i32>,
+    transition: Range<i32>,
+    cutoffs: Vec<u32>,
+}
+
+impl Boundary {
+    fn new(layer: Range<i32>, transition: Range<i32>) -> Self {
+        let cutoffs = (transition.start + 1..transition.end)
+            .map(|y| cutoff(&transition, y))
+            .collect();
+        Self {
+            layer,
+            transition,
+            cutoffs,
+        }
+    }
+
+    /// Absolute world heights where a material can occur.
+    fn material_heights(&self, filled: bool) -> Range<i32> {
+        if filled {
+            self.layer.start..self.layer.end.min(self.transition.end)
+        } else {
+            self.layer.start.max(self.transition.start + 1)..self.layer.end
+        }
+    }
+
+    fn matches(&self, state: [u64; 2], position: Int3, filled: bool) -> bool {
+        let y = position.y;
+        if !self.layer.contains(&y) {
+            return false;
+        }
+        let roll_filled = if y <= self.transition.start {
+            true
+        } else if y >= self.transition.end {
+            false
+        } else {
+            let index = (y - self.transition.start - 1) as usize;
+            overworld::roll(state, position) < self.cutoffs[index]
+        };
+        roll_filled == filled
+    }
 }
 
 pub(crate) fn compile(
-    observations: &[Observation],
+    observations: &[GradientObservation],
     edition: Edition,
     rule: Option<&str>,
     seed: Option<i64>,
     settings: &SearchSettings,
-) -> Result<Option<Search>, String> {
+) -> Result<Option<Compiled>, String> {
     if let Some(id) = rule.filter(|id| edition != Edition::Java || !RULE_IDS.contains(id)) {
         return Err(format!(
             "gradient rule '{id}' is unavailable for {edition} Edition"
@@ -86,14 +131,8 @@ pub(crate) fn compile(
             }
         };
         let pos = Int3::from(observation.pos);
-        // Observations outside the boundary's solid layers can never match.
-        let (cutoff, filled) = if layer.contains(&pos.y) {
-            (cutoff(&transition, pos.y), filled)
-        } else {
-            (0, true)
-        };
         // Schema validation gives repeated observations at one block the same material.
-        checks.insert(pos, Check { cutoff, filled });
+        checks.insert(pos, Check { filled });
     }
     let checks = settings
         .headings
@@ -105,72 +144,58 @@ pub(crate) fn compile(
                 .collect()
         })
         .collect();
-    Ok(Some(Search {
-        rng_state: overworld::state(seed, salt),
+    Ok(Some(Compiled {
+        evaluator: Evaluator {
+            rng_state: overworld::state(seed, salt),
+            boundary: Boundary::new(layer, transition),
+        },
         checks,
-        max_errors: settings.max_errors,
     }))
 }
 
 /// Returns the filled-material roll threshold at an absolute world Y.
 fn cutoff(transition: &Range<i32>, y: i32) -> u32 {
-    if y <= transition.start {
-        return 1 << 24;
-    }
-    if y >= transition.end {
-        return 0;
-    }
     let probability =
         1.0 - f64::from(y - transition.start) / f64::from(transition.end - transition.start);
     // Integer rolls below the Java double are exactly those below its ceiling.
     (probability * f64::from(1 << 24)).ceil() as u32
 }
 
-impl Search {
-    pub(crate) fn matches(&self, absolute_position: Int3, check: &Check) -> bool {
-        (overworld::roll(self.rng_state, absolute_position) < check.cutoff) == check.filled
+impl Compiled {
+    /// Candidate origin Y values compatible with every gradient observation.
+    pub(crate) fn candidate_y_range(&self) -> Range<i64> {
+        let mut range = i64::MIN..i64::MAX;
+        for &(pos, check) in &self.checks[0] {
+            let heights = self.evaluator.boundary.material_heights(check.filled);
+            let offset = i64::from(pos.y);
+            range.start = range
+                .start
+                .max(i64::from(heights.start).saturating_sub(offset));
+            range.end = range.end.min(i64::from(heights.end).saturating_sub(offset));
+        }
+        range
+    }
+}
+
+impl Evaluator {
+    pub(crate) fn matches(&self, position: Int3, check: &Check) -> bool {
+        self.boundary
+            .matches(self.rng_state, position, check.filled)
     }
 
-    pub(crate) fn scan_cpu(
-        &self,
-        tiles: &ScanPlan<'_>,
-        scanner: &CpuScanner,
-        sink: impl FnMut(&[Match]) + Send,
-        progress: impl FnMut(u64, usize) + Send,
-        cancelled: impl Fn() -> bool + Sync,
-    ) {
-        scanner.scan_tiles(tiles, sink, progress, &cancelled, |tile, emit| {
-            let checks = &self.checks[tile.direction_index];
-            for x in tile.start.x..tile.end.x {
-                for z in tile.start.z..tile.end.z {
-                    if cancelled() {
-                        return;
-                    }
-                    let origin = Int3 { x, y: 0, z };
-                    let mut mismatches = 0;
-                    for &(offset, check) in checks {
-                        if !self.matches(origin.wrapping_add(offset), &check) {
-                            mismatches += 1;
-                            if mismatches > self.max_errors {
-                                break;
-                            }
-                        }
-                    }
-                    if mismatches > self.max_errors {
-                        continue;
-                    }
-                    // Absolute Y makes every candidate height equivalent.
-                    for y in tile.start.y..tile.end.y {
-                        emit(Match {
-                            x,
-                            y,
-                            z,
-                            mismatches,
-                            direction: tile.direction,
-                        });
-                    }
-                }
-            }
-        });
+    pub(crate) fn rng_state(&self) -> [u64; 2] {
+        self.rng_state
+    }
+
+    pub(crate) fn layer(&self) -> Range<i32> {
+        self.boundary.layer.clone()
+    }
+
+    pub(crate) fn transition(&self) -> Range<i32> {
+        self.boundary.transition.clone()
+    }
+
+    pub(crate) fn cutoffs(&self) -> &[u32] {
+        &self.boundary.cutoffs
     }
 }

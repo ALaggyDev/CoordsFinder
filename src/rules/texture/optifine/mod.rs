@@ -2,9 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::backend::cpu::CpuScanner;
-use crate::search::plan::ScanPlan;
-use crate::types::{Int3, Match};
+use crate::types::Int3;
 
 use super::faces::{Face, FaceObservation};
 
@@ -23,16 +21,18 @@ fn natural_for_face(block: &str, face: Face) -> Option<Natural> {
     use Natural::{Flip, Rotate2, Rotate2Flip, Rotate4, Rotate4Flip};
 
     let name = block.strip_prefix("minecraft:")?;
-    let side = !matches!(face, Face::Up | Face::Down);
+    let up = face == Face::Up;
+    let down = face == Face::Down;
+    let side = !up && !down;
     let natural = match name {
         "grass_block" if side => Flip,
         "mycelium" | "podzol" if side => Flip,
-        "mycelium" | "podzol" if face == Face::Up => Rotate4Flip,
+        "mycelium" | "podzol" if up => Rotate4Flip,
         "grass_path" | "dirt_path" if side => Flip,
-        "grass_path" | "dirt_path" if face == Face::Up => Rotate4,
-        "farmland" if face == Face::Up => Rotate2Flip,
-        "sandstone" if face == Face::Up => Rotate4,
-        "sandstone" if face == Face::Down => Rotate4Flip,
+        "grass_path" | "dirt_path" if up => Rotate4,
+        "farmland" if up => Rotate2Flip,
+        "sandstone" if up => Rotate4,
+        "sandstone" if down => Rotate4Flip,
         "smooth_stone" => Flip,
         "smooth_stone_slab" if !side => Flip,
         "cactus" if side => Rotate2Flip,
@@ -150,54 +150,4 @@ pub(super) fn compile(
         }
         Ok(blocks.into_iter().collect())
     }).collect()
-}
-
-pub(crate) struct Search {
-    checks: Vec<Vec<(Int3, Check)>>,
-    max_errors: i32,
-}
-
-impl Search {
-    pub(super) fn new(checks: Vec<Vec<(Int3, Check)>>, max_errors: i32) -> Self {
-        Self { checks, max_errors }
-    }
-
-    pub(super) fn scan_cpu(
-        &self,
-        tiles: &ScanPlan<'_>,
-        scanner: &CpuScanner,
-        sink: impl FnMut(&[Match]) + Send,
-        progress: impl FnMut(u64, usize) + Send,
-        cancelled: impl Fn() -> bool + Sync,
-    ) {
-        scanner.scan_tiles(tiles, sink, progress, &cancelled, |item, emit| {
-            let checks = &self.checks[item.direction_index];
-            for x in item.start.x..item.end.x {
-                for z in item.start.z..item.end.z {
-                    if cancelled() {
-                        return;
-                    }
-                    'height: for y in item.start.y..item.end.y {
-                        let origin = Int3 { x, y, z };
-                        let mut mismatches = 0;
-                        for (offset, check) in checks {
-                            if !check.matches(origin.wrapping_add(*offset)) {
-                                mismatches += 1;
-                                if mismatches > self.max_errors {
-                                    continue 'height;
-                                }
-                            }
-                        }
-                        emit(Match {
-                            x,
-                            y,
-                            z,
-                            mismatches,
-                            direction: item.direction,
-                        });
-                    }
-                }
-            }
-        });
-    }
 }

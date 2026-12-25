@@ -10,28 +10,28 @@ src/
     mod.rs                    Shared ranges and search settings
   rules/
     gradient/
-      mod.rs                  Observation compilation and CPU scan
+      mod.rs                  Observation compilation and boundary evaluator
       overworld.rs            Java positional RNG setup and rolls
     offsets/
-      mod.rs                  Observation compilation and tiled CPU scan
+      mod.rs                  Observation compilation and offset checks
       lifting.rs              Exact offset compilation and column traversal
       legacy.rs               Legacy offset rows
     texture/
-      mod.rs                  Texture rule selection and scanner entry points
+      mod.rs                  Texture rule selection and check compilation
       faces.rs                Shared observation types and heading transforms
-      optifine/               Natural Textures masks and CPU scan
+      optifine/               Natural Textures masks and matching
       weighted/
         mod.rs                Vanilla, Sodium, and Bedrock mask compilation
         sampler.rs            Model index sampling
         models.rs             Weighted model orientation tables
-        constraints.rs        Compiled masks shared by the CPU and GPU
+        constraints.rs        Legacy mask preparation and warnings
         legacy.rs             Legacy numeric texture rows and compilation
-        cpu.rs                Specialized weighted CPU scan
-        gpu.rs / search.wgsl   Weighted pipeline, dispatch, and shader
   search/
-    compile.rs                Formats, shared settings, and calls to rule compilers
-    combined.rs               Composition of compiled checks and block errors
-    execution.rs              Chooses tiled or lifted execution
+    compile.rs                Formats, shared settings, and rule compilation
+    checks.rs                 Shared check grouping and CPU evaluation
+    work.rs                   Tiled and lifted candidate work sources
+    engine.rs                 Coordinator for CPU plans, warnings, and lifting
+    gpu.rs / gpu.wgsl         Generic GPU filter lowering, dispatch, and shader
     plan.rs                   Spatial tile traversal and plan summaries
     mod.rs                    Public search API
   backend/
@@ -45,9 +45,9 @@ src/
 ## Input to execution
 
 1. `Search::parse` detects the format and decodes it. V2 JSON and TOML share the same serde structs. Legacy input follows its own validation path.
-2. The coordinator builds `SearchSettings` and passes each observation family to its own rule compiler. Each compiler validates its algorithm and produces checks for the requested headings.
-3. A single observation family uses its own scanner. For mixed searches, the coordinator groups checks by relative block position. Every failing block contributes one mismatch.
-4. Weighted face-only searches use the texture rule's CPU or wgpu kernel. Exact Java offset searches use the offset rule's lifting plan to enumerate columns. The coordinator streams matches from either route through the same callbacks.
+2. The coordinator builds `SearchSettings` and passes each observation family to its rule compiler. Each compiler validates its algorithm and produces checks for the requested headings; rule modules do not own scan loops.
+3. All checks are merged into one `CheckSet`. Checks at the same observation position are grouped, and every failing block contributes at most one mismatch across all rule families.
+4. The coordinator selects a work source: spatial tiles or an exact bit-lifting column traversal. CPU plans evaluate the shared checks directly. The generic GPU backend lowers supported checks into storage-buffer descriptors and evaluates them in the shader; OptiFine Natural Textures remain CPU-only.
 
 The CLI uses the public `search::Search` API and the scanner types under `backend`. Legacy `.conf` files enter through the same `Search::load` and `Search::parse` methods as schema v2 input.
 
@@ -63,11 +63,11 @@ OptiFine Natural Textures looks up the default setting for the block and world f
 
 ## Scheduling and rule composition
 
-`search::plan` maps a work index to a tile without allocating the entire sequence. A tile is repeated for each heading. The CPU scheduler distributes both tiles and offset-prefix work items and serializes match and progress callbacks. The texture GPU runner opens the adapter through the shared wgpu device code and uses `16 × 1 × 16` workgroups with up to 32 heights per invocation. If its 262,144-result buffer fills, it retries the affected tile in smaller disjoint tiles.
+`search::plan` maps a work index to a tile without allocating the entire sequence. A tile is repeated for each heading. `search::work` wraps either tiled traversal or a lifting plan as a work source, and `search::engine` drives both through the shared check evaluator. The CPU scheduler serializes match and progress callbacks. The GPU runner opens the adapter through the shared wgpu device code and uses `16 × 1 × 16` workgroups with up to 32 heights per invocation. It uploads grouped block/check descriptors per direction and evaluates weighted textures, offsets, and gradients in one pass. If its 262,144-result buffer fills, it retries the affected tile in smaller disjoint tiles.
 
 `rules::offsets` owns the displacement seed, the acceptable codes per axis, and the lifting plan. The lifting plan prunes low-bit prefixes as it extends each 16-bit X/Z pair to 28 bits within the search bounds. For jobs that permit offset errors or exceed the lifting bounds, compiled offset checks evaluate candidate positions directly. [Standalone bit lifting reference](./fast_bit_lifting.rs)
 
-`rules::gradient` validates the edition, rule ID, world seed, and materials. It compiles the selected boundary into one positional RNG stream and a per-observation roll cutoff at the observation's absolute Y. An observation contains its relative X and Z, absolute Y, and whether the boundary filled that spot. The same scan loop evaluates both boundaries. Mixed searches use the same compiled checks. [Minecraft Overworld rule data](https://mcasset.cloud/1.21.11/data/minecraft/worldgen/noise_settings/overworld.json)
+`rules::gradient` validates the edition, rule ID, world seed, and materials. It compiles the selected boundary into one positional RNG evaluator, its solid layer, transition cutoffs, and checks at relative observation positions. Matching evaluates each check at the resulting absolute world Y, so gradient observations constrain candidate origin height. With no error budget, the coordinator intersects `search.y_range` with the feasible origin Y range from the gradient checks. The shared evaluator and GPU filter program both use these same compiled checks. [Minecraft Overworld rule data](https://mcasset.cloud/1.21.11/data/minecraft/worldgen/noise_settings/overworld.json)
 
 A new algorithm for an existing observation family can be implemented in that family's directory. Its compiler selects the algorithm and prepares checks. A new observation family also needs an entry in the input document and a dispatch arm in the shared evaluator. Rule-specific acceleration belongs alongside the rule's compiler and checks.
 

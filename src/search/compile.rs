@@ -3,15 +3,17 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::combined::Combined;
-use super::execution::Execution;
+use super::checks::{Check, CheckSet};
+use super::engine::CompiledSearch;
 use super::{InputFormat, Search, SearchInfo};
 use crate::config::{
     Edition, IntRange, SearchSettings,
     legacy::{self, LegacyConfig},
     schema_v2,
 };
+use crate::rules::offsets::lifting::LiftingPlan;
 use crate::rules::{gradient, offsets, texture};
+use crate::types::Int3;
 
 impl Search {
     pub fn load(path: impl AsRef<Path>) -> Result<Self, String> {
@@ -52,15 +54,53 @@ impl Search {
             gradient_observations: 0,
             resolves_height,
         };
-        let execution = if resolves_height {
-            Execution::Texture(texture::Search::legacy(&settings, &config)?)
+        let (tests, warning) = if resolves_height {
+            let (checks, warning) = texture::compile_legacy(&config)?;
+            let tests = checks
+                .into_iter()
+                .map(|checks| {
+                    checks
+                        .into_iter()
+                        .map(|(pos, check)| (pos, Check::Texture(check)))
+                        .collect()
+                })
+                .collect();
+            (tests, warning)
         } else {
-            Execution::Offset(offsets::Search::legacy(&settings, &config.offsets)?)
+            (vec![Vec::new(); settings.headings.len()], None)
         };
+        let lifting = if config.offsets.is_empty() {
+            None
+        } else {
+            Some(LiftingPlan::new(&settings, &config.offsets)?)
+        };
+        let mut tests: Vec<Vec<(Int3, Check)>> = tests;
+        if !config.offsets.is_empty() {
+            let raw = config
+                .offsets
+                .iter()
+                .enumerate()
+                .map(|(index, observation)| {
+                    offsets::OffsetCheck::new(observation)
+                        .map(|check| (observation.position, check))
+                        .map_err(|error| format!("offsets[{index}]: {error}"))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            for (heading_index, &heading) in settings.headings.iter().enumerate() {
+                tests[heading_index].extend(raw.iter().map(|&(pos, check)| {
+                    (pos.rotate_y(heading), Check::Offset(check.rotate(heading)))
+                }));
+            }
+        }
+        let checks = CheckSet::new(tests, None, settings.max_errors);
         Ok(Self {
             settings,
             info,
-            execution,
+            compiled: CompiledSearch {
+                checks,
+                lifting,
+                warning,
+            },
         })
     }
 
@@ -71,6 +111,41 @@ impl Search {
             InputFormat::Legacy => unreachable!(),
         };
         Self::compile(document, source_path, format)
+    }
+
+    fn build_tests(
+        heading_count: usize,
+        textures: Option<Vec<Vec<(Int3, texture::Check)>>>,
+        offsets: Vec<Vec<(Int3, offsets::OffsetCheck)>>,
+        gradients: Option<Vec<Vec<(Int3, gradient::Check)>>>,
+    ) -> Vec<Vec<(Int3, Check)>> {
+        let mut tests = vec![Vec::new(); heading_count];
+        if let Some(textures) = textures {
+            for (heading, checks) in tests.iter_mut().zip(textures) {
+                heading.extend(
+                    checks
+                        .into_iter()
+                        .map(|(pos, check)| (pos, Check::Texture(check))),
+                );
+            }
+        }
+        for (heading, checks) in tests.iter_mut().zip(offsets) {
+            heading.extend(
+                checks
+                    .into_iter()
+                    .map(|(pos, check)| (pos, Check::Offset(check))),
+            );
+        }
+        if let Some(gradients) = gradients {
+            for (heading, checks) in tests.iter_mut().zip(gradients) {
+                heading.extend(
+                    checks
+                        .into_iter()
+                        .map(|(pos, check)| (pos, Check::Gradient(check))),
+                );
+            }
+        }
+        tests
     }
 
     fn compile(
@@ -94,20 +169,8 @@ impl Search {
         }
         let resolves_height = !faces.is_empty() || !gradients.is_empty();
         document.validate_blocks()?;
-        let settings = search.compile(resolves_height)?;
+        let mut settings = search.compile(resolves_height)?;
 
-        let textures = texture::compile(
-            faces,
-            game.edition,
-            game.texture_rule.as_deref(),
-            &settings.headings,
-        )?;
-        let offset_search = offsets::compile(
-            offsets,
-            game.edition,
-            game.offset_rule.as_deref(),
-            &settings,
-        )?;
         let gradient_search = gradient::compile(
             gradients,
             game.edition,
@@ -115,17 +178,51 @@ impl Search {
             game.world_seed,
             &settings,
         )?;
-        let execution = match (textures, offsets.is_empty(), gradient_search) {
-            (Some(textures), true, None) => Execution::Texture(textures.into_search(&settings)),
-            (None, false, None) => Execution::Offset(offset_search),
-            (None, true, Some(gradient)) => Execution::Gradient(gradient),
-            (textures, _, gradient) => Execution::Mixed(Combined::new(
-                textures,
-                offset_search,
-                gradient,
-                settings.max_errors,
-            )),
+        if settings.max_errors == 0 {
+            if let Some(gradient) = &gradient_search {
+                let feasible = gradient.candidate_y_range();
+                let start = i64::from(settings.y_range.start).max(feasible.start);
+                let end = i64::from(settings.y_range.end).min(feasible.end);
+                if start >= end {
+                    return Err(
+                        "gradient observations do not match any Y in search.y_range".to_owned()
+                    );
+                }
+                settings.y_range = IntRange {
+                    start: start as i32,
+                    end: end as i32,
+                };
+            }
+        }
+
+        let textures = texture::compile(
+            faces,
+            game.edition,
+            game.texture_rule.as_deref(),
+            &settings.headings,
+        )?;
+        let warning = textures
+            .as_ref()
+            .and_then(|compiled| compiled.warning(&settings.headings));
+        let texture_checks = textures.map(texture::Compiled::into_checks);
+        let offset_search = offsets::compile(
+            offsets,
+            game.edition,
+            game.offset_rule.as_deref(),
+            &settings,
+        )?;
+        let (gradient_evaluator, gradient_checks) = match gradient_search {
+            Some(compiled) => (Some(compiled.evaluator), Some(compiled.checks)),
+            None => (None, None),
         };
+        let tests = Self::build_tests(
+            settings.headings.len(),
+            texture_checks,
+            offset_search.checks,
+            gradient_checks,
+        );
+        let checks = CheckSet::new(tests, gradient_evaluator, settings.max_errors);
+
         let info = SearchInfo {
             source: source_path,
             format,
@@ -142,7 +239,11 @@ impl Search {
         Ok(Self {
             settings,
             info,
-            execution,
+            compiled: CompiledSearch {
+                checks,
+                lifting: offset_search.lifting,
+                warning,
+            },
         })
     }
 }

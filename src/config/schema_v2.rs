@@ -5,8 +5,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Deserializer, de::Error};
 
 use super::{Edition, IntRange, ScanOrder, SearchSettings, TileSize};
+use crate::rules::gradient::GradientObservation;
+use crate::rules::offsets::OffsetObservation;
 use crate::rules::texture::faces::FaceObservation;
-use crate::rules::{gradient, offsets};
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -18,9 +19,9 @@ pub(crate) struct Document {
     #[serde(default)]
     pub faces: Vec<FaceObservation>,
     #[serde(default)]
-    pub offsets: Vec<offsets::Observation>,
+    pub offsets: Vec<OffsetObservation>,
     #[serde(default)]
-    pub gradients: Vec<gradient::Observation>,
+    pub gradients: Vec<GradientObservation>,
 }
 
 fn require_v2<'de, D: Deserializer<'de>>(input: D) -> Result<(), D::Error> {
@@ -92,11 +93,30 @@ pub(crate) struct Game {
     pub world_seed: Option<i64>,
 }
 
+#[derive(Debug, Deserialize, Clone, Copy)]
+#[serde(untagged)]
+pub(crate) enum RangeSpec {
+    Single(i32),
+    Pair([i32; 2]),
+}
+
+impl RangeSpec {
+    fn bounds(self) -> Result<[i32; 2], String> {
+        match self {
+            Self::Single(value) => value
+                .checked_add(1)
+                .map(|end| [value, end])
+                .ok_or_else(|| "search.y_range single value must be less than i32::MAX".to_owned()),
+            Self::Pair(pair) => Ok(pair),
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Settings {
     pub x_range: [i32; 2],
-    pub y_range: Option<[i32; 2]>,
+    pub y_range: Option<RangeSpec>,
     pub z_range: [i32; 2],
     #[serde(default = "default_headings")]
     pub headings: Vec<i32>,
@@ -117,7 +137,8 @@ fn default_headings() -> Vec<i32> {
 impl Settings {
     pub(crate) fn compile(&self, resolves_height: bool) -> Result<SearchSettings, String> {
         let x_range = range("x_range", self.x_range)?;
-        let y_range = range("y_range", self.y_range.unwrap_or([0, 1]))?;
+        let y_range = self.y_range.map(RangeSpec::bounds).transpose()?;
+        let y_range = range("y_range", y_range.unwrap_or([0, 1]))?;
         let z_range = range("z_range", self.z_range)?;
         if resolves_height && self.y_range.is_none() {
             return Err("search.y_range is required for face or gradient observations".to_owned());

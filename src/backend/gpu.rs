@@ -2,7 +2,7 @@
 
 use std::sync::mpsc;
 
-pub use crate::rules::texture::gpu::GpuScanner;
+pub use crate::search::gpu::GpuScanner;
 
 pub(crate) struct GpuDevice {
     pub(crate) device: wgpu::Device,

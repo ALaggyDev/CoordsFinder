@@ -1,16 +1,14 @@
-//! Compiles texture observations and routes them to their rule's scanner.
+//! Compiles texture observations into checks.
 
-use crate::backend::cpu::CpuScanner;
-use crate::config::{Edition, SearchSettings};
-use crate::search::plan::ScanPlan;
-use crate::types::{Int3, Match};
+use crate::config::{Edition, legacy::LegacyConfig};
+use crate::types::Int3;
 
 pub(crate) mod faces;
 mod optifine;
 mod weighted;
 
 pub(crate) use faces::Rule;
-pub(crate) use weighted::{TextureAlgorithm, get_texture, gpu, legacy};
+pub(crate) use weighted::{TextureAlgorithm, get_texture, legacy};
 
 pub(crate) enum Compiled {
     Weighted(weighted::Compiled),
@@ -58,6 +56,13 @@ pub(crate) fn compile(
 }
 
 impl Compiled {
+    pub(crate) fn warning(&self, headings: &[i32]) -> Option<String> {
+        match self {
+            Self::Weighted(compiled) => compiled.warning(headings),
+            Self::Optifine(_) => None,
+        }
+    }
+
     pub(crate) fn into_checks(self) -> Vec<Vec<(Int3, Check)>> {
         match self {
             Self::Weighted(compiled) => compiled.into_checks(),
@@ -72,71 +77,62 @@ impl Compiled {
                 .collect(),
         }
     }
+}
 
-    pub(crate) fn into_search(self, settings: &SearchSettings) -> Search {
-        match self {
-            Self::Weighted(compiled) => Search::Weighted(compiled.into_search(settings)),
-            Self::Optifine(checks) => {
-                Search::Optifine(optifine::Search::new(checks, settings.max_errors))
+/// Compiles numeric legacy texture rows into the shared check representation.
+pub(crate) fn compile_legacy(
+    config: &LegacyConfig,
+) -> Result<(Vec<Vec<(Int3, Check)>>, Option<String>), String> {
+    let prepared = weighted::legacy::prepare_filters(
+        &config.filter,
+        config.algorithm,
+        &config.directions,
+        config.error_tolerance,
+    )?;
+    let warning = prepared.warning();
+    let weighted::constraints::PreparedFilters {
+        directions,
+        conflicts_by_direction,
+    } = prepared;
+    let algorithm = config.algorithm;
+    let checks = directions
+        .into_iter()
+        .enumerate()
+        .map(|(index, direction)| {
+            let heading = config.directions[index];
+            let mut tests: Vec<(Int3, Check)> = direction
+                .constraints
+                .into_iter()
+                .map(|constraint| {
+                    (
+                        Int3 {
+                            x: constraint.x,
+                            y: constraint.y,
+                            z: constraint.z,
+                        },
+                        Check::Weighted {
+                            algorithm,
+                            accepted: constraint.accepted_indices,
+                        },
+                    )
+                })
+                .collect();
+            if let Some((_, conflicts)) = conflicts_by_direction
+                .iter()
+                .find(|(direction, _)| *direction == heading)
+            {
+                tests.extend(conflicts.iter().map(|&pos| {
+                    (
+                        pos,
+                        Check::Weighted {
+                            algorithm,
+                            accepted: 0,
+                        },
+                    )
+                }));
             }
-        }
-    }
-}
-
-pub(crate) enum Search {
-    Weighted(weighted::Search),
-    Optifine(optifine::Search),
-}
-
-impl Search {
-    pub(crate) fn legacy(
-        settings: &SearchSettings,
-        config: &crate::config::legacy::LegacyConfig,
-    ) -> Result<Self, String> {
-        weighted::Search::legacy(settings, config).map(Self::Weighted)
-    }
-
-    pub(crate) fn warning(&self) -> Option<String> {
-        match self {
-            Self::Weighted(rule) => rule.filters.warning(),
-            Self::Optifine(_) => None,
-        }
-    }
-
-    pub(crate) fn lift_work_items(&self) -> Option<usize> {
-        match self {
-            Self::Weighted(rule) => rule.lifting.as_ref().map(|lifting| lifting.work_items()),
-            Self::Optifine(_) => None,
-        }
-    }
-
-    pub(crate) fn prepare_gpu<'a>(
-        &'a self,
-        settings: &'a SearchSettings,
-    ) -> Result<gpu::GpuPlan<'a>, String> {
-        match self {
-            Self::Weighted(rule) if rule.lifting.is_none() => gpu::GpuPlan::new(settings, rule),
-            _ => Err("OptiFine, block offsets, and gradients require the CPU backend".to_owned()),
-        }
-    }
-
-    pub(crate) fn scan_cpu(
-        &self,
-        tiles: Option<&ScanPlan<'_>>,
-        scanner: &CpuScanner,
-        sink: impl FnMut(&[Match]) + Send,
-        progress: impl FnMut(u64, usize) + Send,
-        cancelled: impl Fn() -> bool + Sync,
-    ) {
-        match self {
-            Self::Weighted(rule) => rule.scan_cpu(tiles, scanner, sink, progress, cancelled),
-            Self::Optifine(rule) => rule.scan_cpu(
-                tiles.expect("OptiFine search has a tile plan"),
-                scanner,
-                sink,
-                progress,
-                cancelled,
-            ),
-        }
-    }
+            tests
+        })
+        .collect();
+    Ok((checks, warning))
 }
