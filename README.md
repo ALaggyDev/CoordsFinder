@@ -81,7 +81,7 @@ Matches stream to stdout. Plans, device details, progress, and the final count g
 
 ## Schema v2
 
-V2 configs use named blocks, screenshot-local faces, and half-open search bounds. Weighted texture, offset, and gradient searches can use CPU or wgpu, including combined searches. OptiFine Natural Textures use the CPU. See the field definitions, rule IDs, and examples in the [schema v2 guide](./docs/schema-v2.md). For development and future GUI integration, see the [codebase guide](./docs/codebase-guide.md).
+V2 configs use named blocks, screenshot-local faces, and half-open search bounds. Texture, offset, and gradient searches can use CPU or wgpu, including combined searches. See the field definitions, rule IDs, and examples in the [schema v2 guide](./docs/schema-v2.md). For development and future GUI integration, see the [codebase guide](./docs/codebase-guide.md).
 
 ## Legacy `.conf` format
 

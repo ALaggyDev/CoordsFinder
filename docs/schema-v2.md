@@ -30,7 +30,7 @@ Heading `0` uses screenshot-local coordinates as entered. Heading `90` maps `(x,
 | --- | --- | --- |
 | `java/vanilla-v1`, `java/vanilla-v2`, `java/vanilla-v3` | Java | CPU, wgpu |
 | `sodium/weighted-v1`, `sodium/weighted-v2` | Java with Sodium | CPU, wgpu |
-| `optifine/natural-v1` | Java with OptiFine | CPU |
+| `optifine/natural-v1` | Java with OptiFine | CPU, wgpu |
 | `bedrock/isotropic-v1` | Bedrock | CPU, wgpu |
 
 Use `face = "up"`, `"down"`, `"north"`, `"south"`, `"east"`, or `"west"` and `turn = 0`, `90`, `180`, or `270`. Measure the clockwise turn from the reference texture while looking at the named face from outside the block. `mirror = true` means a horizontal flip of the reference texture before the turn. Omit `mirror` if you can observe the angle but cannot determine the flip. The Java and Sodium modes use the same version families as their [legacy algorithms](../README.md#algorithm).
@@ -76,4 +76,4 @@ At the bedrock floor, a deepslate observation means deepslate is visible where t
 }
 ```
 
-Bedrock Edition currently supports texture observations. Weighted texture, offset, and gradient rules can use the CPU or wgpu backend, individually or combined. OptiFine Natural Textures use the CPU. `--backend auto` selects a compatible backend.
+Bedrock Edition currently supports texture observations. All texture, offset, and gradient rules can use the CPU or wgpu backend, individually or combined. `--backend auto` selects a compatible backend.

@@ -4,7 +4,7 @@ use crate::config::{Edition, legacy::LegacyConfig};
 use crate::types::Int3;
 
 pub(crate) mod faces;
-mod optifine;
+pub(crate) mod optifine;
 mod weighted;
 
 pub(crate) use faces::Rule;

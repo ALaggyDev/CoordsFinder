@@ -47,7 +47,7 @@ src/
 1. `Search::parse` detects the format and decodes it. V2 JSON and TOML share the same serde structs. Legacy input follows its own validation path.
 2. The coordinator builds `SearchSettings` and passes each observation family to its rule compiler. Each compiler validates its algorithm and produces checks for the requested headings; rule modules do not own scan loops.
 3. All checks are merged into one `CheckSet`. Checks at the same observation position are grouped, and every failing block contributes at most one mismatch across all rule families.
-4. The coordinator selects a work source: spatial tiles or an exact bit-lifting column traversal. CPU plans evaluate the shared checks directly. The generic GPU backend lowers supported checks into storage-buffer descriptors and evaluates them in the shader; OptiFine Natural Textures remain CPU-only.
+4. The coordinator selects a work source: spatial tiles or an exact bit-lifting column traversal. CPU plans evaluate the shared checks directly. The generic GPU backend lowers checks into compact storage-buffer descriptors and evaluates them in the shader.
 
 The CLI uses the public `search::Search` API and the scanner types under `backend`. Legacy `.conf` files enter through the same `Search::load` and `Search::parse` methods as schema v2 input.
 
@@ -63,7 +63,7 @@ OptiFine Natural Textures looks up the default setting for the block and world f
 
 ## Scheduling and rule composition
 
-`search::plan` maps a work index to a tile without allocating the entire sequence. A tile is repeated for each heading. `search::work` wraps either tiled traversal or a lifting plan as a work source, and `search::engine` drives both through the shared check evaluator. The CPU scheduler serializes match and progress callbacks. The GPU runner opens the adapter through the shared wgpu device code and uses `16 × 1 × 16` workgroups with up to 32 heights per invocation. It uploads grouped block/check descriptors per direction and evaluates weighted textures, offsets, and gradients in one pass. If its 262,144-result buffer fills, it retries the affected tile in smaller disjoint tiles.
+`search::plan` maps a work index to a tile without allocating the entire sequence. A tile is repeated for each heading. `search::work` wraps either tiled traversal or a lifting plan as a work source, and `search::engine` drives both through the shared check evaluator. The CPU scheduler serializes match and progress callbacks. The GPU runner opens the adapter through the shared wgpu device code and uses `16 × 1 × 16` workgroups with up to 32 heights per invocation. It uploads one compact tagged filter stream per direction and evaluates weighted textures, OptiFine, offsets, and gradients in one pass. If its 262,144-result buffer fills, it retries the affected tile in smaller disjoint tiles.
 
 `rules::offsets` owns the displacement seed, the acceptable codes per axis, and the lifting plan. The lifting plan prunes low-bit prefixes as it extends each 16-bit X/Z pair to 28 bits within the search bounds. For jobs that permit offset errors or exceed the lifting bounds, compiled offset checks evaluate candidate positions directly. [Standalone bit lifting reference](./fast_bit_lifting.rs)
 

@@ -1,18 +1,14 @@
-// Generic GPU search kernel. Rust specializes the height range once per plan
-// and dispatches one X/Z plan tile at a time. Each invocation scans up to 32 Y
-// coordinates for one X/Z coordinate.
+// Unified GPU search kernel. Every block is lowered to compact 16-byte entries:
+//   - weighted-only searches use untagged raw filters for the fastest loop,
+//   - mixed searches use tagged entries with a group-end bit for shared block errors.
+// Rust specializes height range, error budget, and texture algorithm per plan.
 
-struct GpuCheck {
-    kind: u32,
-    values: array<i32, 16>,
+struct GpuFilter {
+    values: vec4<i32>,
 }
 
-struct GpuBlock {
-    x: i32,
-    y: i32,
-    z: i32,
-    start: u32,
-    len: u32,
+struct GpuBoundary {
+    values: array<i32, 16>,
 }
 
 struct SearchResult {
@@ -29,15 +25,25 @@ struct SearchParams {
     x_span: u32,
     z_span: u32,
     direction: u32,
-    block_count: u32,
+    count: u32,
 }
 
 @group(0) @binding(0) var<uniform> params: SearchParams;
-@group(0) @binding(1) var<storage, read> blocks: array<GpuBlock>;
-@group(0) @binding(2) var<storage, read> checks: array<GpuCheck>;
+@group(0) @binding(1) var<storage, read> filters: array<GpuFilter>;
+@group(0) @binding(2) var<storage, read> boundary: GpuBoundary;
 @group(0) @binding(3) var<storage, read_write> results: array<SearchResult>;
 // counters[0] is the number of matches; counters[1] is the overflow flag.
 @group(0) @binding(4) var<storage, read_write> counters: array<atomic<u32>>;
+@group(0) @binding(5) var<storage, read> optifine_masks: array<u32>;
+
+const SIDE_SEEDS = array<i32, 6>(
+    606594110i,
+    899148643i,
+    2040629078i,
+    1365218112i,
+    1210325285i,
+    1462734105i,
+);
 
 const JAVA_MULTIPLIER: u64 = 0x5deece66dlu;
 const JAVA_MASK: u64 = 0xfffffffffffflu;
@@ -45,6 +51,8 @@ const SODIUM_PHI: u64 = 0x9e3779b97f4a7c15lu;
 const GOLDEN_RATIO: u64 = 0x9e3779b97f4a7c15lu;
 const SILVER_RATIO: u64 = 0x6a09e667f3bcc909lu;
 const RESULT_CAPACITY: u32 = 262144u;
+const GROUP_END: u32 = 1u << 28u;
+override TEXTURE_ALGORITHM: u32 = 0u;
 override ERROR_TOLERANCE: u32 = 0u;
 override Y_START: i32 = 0i;
 override Y_SPAN: u32 = 1u;
@@ -146,60 +154,63 @@ fn texture_variant(algorithm: u32, x: i32, y: i32, z: i32) -> u32 {
     return absolute_modulo_16(xoroshiro(u64(seed)));
 }
 
-fn check_texture(check: GpuCheck, x: i32, y: i32, z: i32) -> bool {
-    let algorithm = bitcast<u32>(check.values[0]);
-    let accepted = bitcast<u32>(check.values[1]);
-    let variant = texture_variant(algorithm, x, y, z);
-    return (accepted & (1u << variant)) != 0u;
+fn optifine_hash(input: i32) -> i32 {
+    var value = input ^ (61i ^ (input >> 16u));
+    value = value + (value << 3u);
+    value = value ^ (value >> 4u);
+    value = value * 668265261i;
+    return value ^ (value >> 15u);
 }
 
-fn check_offset(check: GpuCheck, x: i32, z: i32) -> bool {
-    let seed = coordinate_seed(bitcast<u32>(x), bitcast<u32>(z));
-    let mask_x = bitcast<u32>(check.values[0]);
-    let mask_y = bitcast<u32>(check.values[1]);
-    let mask_z = bitcast<u32>(check.values[2]);
-    let accepted = (mask_x >> ((seed >> 16u) & 15u))
-        & (mask_y >> ((seed >> 20u) & 15u))
-        & (mask_z >> ((seed >> 24u) & 15u));
-    return (accepted & 1u) != 0u;
+fn optifine_mismatch(mask_index: u32, x: i32, y: i32, z: i32) -> bool {
+    let word0 = optifine_masks[mask_index * 2u];
+    let word1 = optifine_masks[mask_index * 2u + 1u];
+    var sides = word1 >> 16u;
+    while sides != 0u {
+        let side = countTrailingZeros(sides);
+        sides &= sides - 1u;
+        var mask = 0u;
+        if side < 4u {
+            mask = (word0 >> (side * 8u)) & 0xffu;
+        } else {
+            mask = (word1 >> ((side - 4u) * 8u)) & 0xffu;
+        }
+        let hx = optifine_hash(SIDE_SEEDS[side] + x);
+        let hz = optifine_hash(hx + z);
+        let index = u32(optifine_hash(hz + y)) & 7u;
+        if (mask & (1u << index)) == 0u {
+            return true;
+        }
+    }
+    return false;
 }
 
-fn check_gradient(check: GpuCheck, x: i32, y: i32, z: i32) -> bool {
-    let filled = check.values[0] != 0;
-    let layer_start = check.values[1];
-    let layer_end = check.values[2];
-    let transition_start = check.values[3];
-    let transition_end = check.values[4];
+fn gradient_mismatch(filled: bool, x: i32, y: i32, z: i32) -> bool {
+    let layer_start = boundary.values[0];
+    let layer_end = boundary.values[1];
+    let transition_start = boundary.values[2];
+    let transition_end = boundary.values[3];
     if y < layer_start || y >= layer_end {
-        return false;
+        return true;
     }
     var roll_filled = true;
     if y >= transition_end {
         roll_filled = false;
     } else if y > transition_start {
-        let index = u32(y - transition_start - 1i);
-        let cutoff = bitcast<u32>(check.values[5u + index]);
-        let low = u64(bitcast<u32>(check.values[12]))
-            | (u64(bitcast<u32>(check.values[13])) << 32u);
-        let high = u64(bitcast<u32>(check.values[14]))
-            | (u64(bitcast<u32>(check.values[15])) << 32u);
+        let cutoff_index = u32(y - transition_start - 1i);
+        let cutoff = bitcast<u32>(boundary.values[4u + cutoff_index]);
+        let low = u64(bitcast<u32>(boundary.values[11]))
+            | (u64(bitcast<u32>(boundary.values[12])) << 32u);
+        let high = u64(bitcast<u32>(boundary.values[13]))
+            | (u64(bitcast<u32>(boundary.values[14])) << 32u);
         roll_filled = overworld_roll(low, high, x, y, z) < cutoff;
     }
-    return roll_filled == filled;
+    return roll_filled != filled;
 }
 
-fn check_passes(check: GpuCheck, x: i32, y: i32, z: i32) -> bool {
-    if check.kind == 0u {
-        return check_texture(check, x, y, z);
-    }
-    if check.kind == 1u {
-        return check_offset(check, x, z);
-    }
-    return check_gradient(check, x, y, z);
-}
-
+// Fast path for searches whose blocks are all untagged weighted texture filters.
 @compute @workgroup_size(16, 1, 16)
-fn search(@builtin(global_invocation_id) id: vec3<u32>) {
+fn search_weighted(@builtin(global_invocation_id) id: vec3<u32>) {
     let x_span = params.x_span;
     let z_span = params.z_span;
     let y_base = id.y * 32u;
@@ -211,11 +222,45 @@ fn search(@builtin(global_invocation_id) id: vec3<u32>) {
     let z = bitcast<i32>(params.start_z) + i32(id.z);
     var y = Y_START + i32(y_base);
     let y_end = Y_START + i32(min(y_base + 32u, Y_SPAN));
+    var filter_index = 0u;
+    var mismatches = 0u;
     while y < y_end {
-        var mismatches = 0u;
-        var block_index = 0u;
-        loop {
-            if block_index >= params.block_count {
+        let sample = filters[filter_index];
+        let accepted_indices = bitcast<u32>(sample.values.w);
+        let variant = texture_variant(
+            TEXTURE_ALGORITHM,
+            x + sample.values.x,
+            y + sample.values.y,
+            z + sample.values.z,
+        );
+        let mismatch = (accepted_indices & (1u << variant)) == 0u;
+        if ERROR_TOLERANCE == 0u {
+            if mismatch {
+                y++;
+                filter_index = 0u;
+            } else {
+                filter_index++;
+                if filter_index == params.count {
+                    let result_index = atomicAdd(&counters[0], 1u);
+                    if result_index < RESULT_CAPACITY {
+                        results[result_index] = SearchResult(x, y, z, 0, bitcast<i32>(params.direction));
+                    } else {
+                        atomicStore(&counters[1], 1u);
+                    }
+                    y++;
+                    filter_index = 0u;
+                }
+            }
+        } else {
+            if mismatch {
+                mismatches++;
+            }
+            filter_index++;
+            if mismatches > ERROR_TOLERANCE {
+                y++;
+                filter_index = 0u;
+                mismatches = 0u;
+            } else if filter_index == params.count {
                 let result_index = atomicAdd(&counters[0], 1u);
                 if result_index < RESULT_CAPACITY {
                     results[result_index] = SearchResult(
@@ -228,33 +273,106 @@ fn search(@builtin(global_invocation_id) id: vec3<u32>) {
                 } else {
                     atomicStore(&counters[1], 1u);
                 }
-                break;
+                y++;
+                filter_index = 0u;
+                mismatches = 0u;
             }
-            let block = blocks[block_index];
-            let wx = x + block.x;
-            let wy = y + block.y;
-            let wz = z + block.z;
-            var failed = false;
-            var check_index = block.start;
-            let check_end = block.start + block.len;
-            loop {
-                if check_index >= check_end {
-                    break;
-                }
-                if !check_passes(checks[check_index], wx, wy, wz) {
-                    failed = true;
-                    break;
-                }
-                check_index++;
+        }
+    }
+}
+
+// Tagged fast loop for mixed checks with one shared mismatch per block group.
+@compute @workgroup_size(16, 1, 16)
+fn search_mixed(@builtin(global_invocation_id) id: vec3<u32>) {
+    let x_span = params.x_span;
+    let z_span = params.z_span;
+    let y_base = id.y * 32u;
+    if id.x >= x_span || id.z >= z_span || y_base >= Y_SPAN {
+        return;
+    }
+
+    let x = bitcast<i32>(params.start_x) + i32(id.x);
+    let z = bitcast<i32>(params.start_z) + i32(id.z);
+    var y = Y_START + i32(y_base);
+    let y_end = Y_START + i32(min(y_base + 32u, Y_SPAN));
+    var entry_index = 0u;
+    var mismatches = 0u;
+    var failed = false;
+    while y < y_end {
+        let entry = filters[entry_index];
+        let tag = bitcast<u32>(entry.values.w);
+        if !failed {
+            let kind = tag >> 30u;
+            if kind == 0u {
+                let accepted = tag & 0xffffu;
+                let variant = texture_variant(
+                    TEXTURE_ALGORITHM,
+                    x + entry.values.x,
+                    y + entry.values.y,
+                    z + entry.values.z,
+                );
+                failed = (accepted & (1u << variant)) == 0u;
+            } else if kind == 1u {
+                let seed = coordinate_seed(
+                    bitcast<u32>(x + entry.values.x),
+                    bitcast<u32>(z + entry.values.y),
+                );
+                let packed = bitcast<u32>(entry.values.z);
+                let mask_x = packed & 0xffffu;
+                let mask_y = packed >> 16u;
+                let mask_z = tag & 0xffffu;
+                let accepted = (mask_x >> ((seed >> 16u) & 15u))
+                    & (mask_y >> ((seed >> 20u) & 15u))
+                    & (mask_z >> ((seed >> 24u) & 15u));
+                failed = (accepted & 1u) == 0u;
+            } else if kind == 2u {
+                let filled = (tag & 1u) != 0u;
+                failed = gradient_mismatch(
+                    filled,
+                    x + entry.values.x,
+                    y + entry.values.y,
+                    z + entry.values.z,
+                );
+            } else {
+                failed = optifine_mismatch(
+                    tag & 0x0fffffffu,
+                    x + entry.values.x,
+                    y + entry.values.y,
+                    z + entry.values.z,
+                );
             }
+        }
+        let group_end = (tag & GROUP_END) != 0u;
+        entry_index++;
+        if group_end {
             if failed {
                 mismatches++;
+                failed = false;
                 if mismatches > ERROR_TOLERANCE {
-                    break;
+                    y++;
+                    entry_index = 0u;
+                    mismatches = 0u;
+                    continue;
                 }
             }
-            block_index++;
         }
-        y++;
+        if entry_index == params.count {
+            let result_index = atomicAdd(&counters[0], 1u);
+            if result_index < RESULT_CAPACITY {
+                results[result_index] = SearchResult(
+                    x,
+                    y,
+                    z,
+                    i32(mismatches),
+                    bitcast<i32>(params.direction),
+                );
+            } else {
+                atomicStore(&counters[1], 1u);
+            }
+            y++;
+            entry_index = 0u;
+            mismatches = 0u;
+            failed = false;
+        }
     }
 }

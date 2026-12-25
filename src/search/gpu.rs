@@ -5,7 +5,7 @@ use wgpu::util::DeviceExt;
 
 use crate::backend::gpu::GpuDevice;
 use crate::config::{IntRange, SearchSettings};
-use crate::rules::{gradient, texture};
+use crate::rules::{gradient, texture, texture::TextureAlgorithm};
 use crate::search::checks::{Check, CheckSet};
 use crate::search::plan::{PlanSummary, ScanPlan, WorkItem, candidate_count, plan_search};
 use crate::types::Match;
@@ -17,22 +17,26 @@ const CANDIDATES_PER_THREAD_Y: u32 = 32;
 const KIND_TEXTURE: u32 = 0;
 const KIND_OFFSET: u32 = 1;
 const KIND_GRADIENT: u32 = 2;
+const KIND_OPTIFINE: u32 = 3;
+const GROUP_END: u32 = 1 << 28;
+const MASK_INDEX_MASK: u32 = (1 << 28) - 1;
 
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
-struct GpuCheck {
-    kind: u32,
-    values: [i32; 16],
+struct GpuFilter {
+    values: [i32; 4],
 }
 
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
-struct GpuBlock {
-    x: i32,
-    y: i32,
-    z: i32,
-    start: u32,
-    len: u32,
+struct GpuBoundary {
+    values: [i32; 16],
+}
+
+impl Default for GpuBoundary {
+    fn default() -> Self {
+        Self { values: [0; 16] }
+    }
 }
 
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -57,93 +61,166 @@ impl From<GpuResult> for Match {
     }
 }
 
-struct DirectionProgram {
-    blocks: Vec<GpuBlock>,
-    checks: Vec<GpuCheck>,
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum ProgramMode {
+    Weighted,
+    Mixed,
 }
 
 struct GpuProgram {
-    directions: Vec<DirectionProgram>,
-    max_blocks: usize,
-    max_checks: usize,
+    mode: ProgramMode,
+    filters: Vec<Vec<GpuFilter>>,
+    optifine_masks: Vec<u32>,
+    boundary: GpuBoundary,
+    max_filters: usize,
     max_errors: i32,
+    texture_algorithm: u32,
 }
 
 impl GpuProgram {
     fn new(compiled: &CheckSet) -> Result<Self, String> {
-        let mut directions = Vec::with_capacity(compiled.headings().len());
-        let mut max_blocks = 1;
-        let mut max_checks = 1;
+        let mut texture_algorithm = None;
+        let weighted_only = !compiled.headings().is_empty()
+            && compiled.headings().iter().all(|heading| {
+                heading.blocks.iter().all(|block| {
+                    block.checks.len() == 1
+                        && matches!(
+                            block.checks[0],
+                            Check::Texture(texture::Check::Weighted { .. })
+                        )
+                })
+            });
+        let mut filters = Vec::with_capacity(compiled.headings().len());
+        let mut optifine_masks = Vec::new();
+        let mut max_filters = 1;
         for heading in compiled.headings() {
-            let mut blocks = Vec::new();
-            let mut checks = Vec::new();
+            let mut direction = Vec::new();
             for block in &heading.blocks {
-                let start = checks.len();
-                for check in &block.checks {
-                    checks.push(lower_check(*check, compiled.gradient())?);
+                for (index, check) in block.checks.iter().enumerate() {
+                    let group_end = index + 1 == block.checks.len();
+                    let entry = lower_check(
+                        *check,
+                        &block.position,
+                        group_end,
+                        compiled.gradient(),
+                        &mut texture_algorithm,
+                        &mut optifine_masks,
+                    )?;
+                    direction.push(entry);
                 }
-                blocks.push(GpuBlock {
-                    x: block.position.x,
-                    y: block.position.y,
-                    z: block.position.z,
-                    start: start as u32,
-                    len: block.checks.len() as u32,
-                });
             }
-            max_blocks = max_blocks.max(blocks.len().max(1));
-            max_checks = max_checks.max(checks.len().max(1));
-            directions.push(DirectionProgram { blocks, checks });
+            max_filters = max_filters.max(direction.len().max(1));
+            filters.push(direction);
+        }
+        let mut boundary = GpuBoundary::default();
+        if let Some(evaluator) = compiled.gradient() {
+            let layer = evaluator.layer();
+            let transition = evaluator.transition();
+            boundary.values[0] = layer.start;
+            boundary.values[1] = layer.end;
+            boundary.values[2] = transition.start;
+            boundary.values[3] = transition.end;
+            for (index, cutoff) in evaluator.cutoffs().iter().enumerate().take(7) {
+                boundary.values[4 + index] = *cutoff as i32;
+            }
+            let [low, high] = evaluator.rng_state();
+            boundary.values[11] = (low as u32) as i32;
+            boundary.values[12] = (low >> 32) as u32 as i32;
+            boundary.values[13] = (high as u32) as i32;
+            boundary.values[14] = (high >> 32) as u32 as i32;
         }
         Ok(Self {
-            directions,
-            max_blocks,
-            max_checks,
+            mode: if weighted_only {
+                ProgramMode::Weighted
+            } else {
+                ProgramMode::Mixed
+            },
+            filters,
+            optifine_masks,
+            boundary,
+            max_filters,
             max_errors: compiled.max_errors(),
+            texture_algorithm: texture_algorithm.unwrap_or(0),
         })
     }
 }
 
-fn lower_check(check: Check, gradient: Option<&gradient::Evaluator>) -> Result<GpuCheck, String> {
-    let mut values = [0_i32; 16];
-    let kind = match check {
+fn record_algorithm(slot: &mut Option<u32>, algorithm: TextureAlgorithm) -> Result<(), String> {
+    let algorithm = algorithm as u32;
+    match slot {
+        Some(existing) if *existing != algorithm => {
+            Err("GPU searches do not support mixed texture algorithms".to_owned())
+        }
+        Some(_) => Ok(()),
+        None => {
+            *slot = Some(algorithm);
+            Ok(())
+        }
+    }
+}
+
+fn lower_check(
+    check: Check,
+    position: &crate::types::Int3,
+    group_end: bool,
+    gradient: Option<&gradient::Evaluator>,
+    texture_algorithm: &mut Option<u32>,
+    optifine_masks: &mut Vec<u32>,
+) -> Result<GpuFilter, String> {
+    let end_flag = if group_end { GROUP_END } else { 0 };
+    let values = match check {
         Check::Texture(texture::Check::Weighted {
             algorithm,
             accepted,
         }) => {
-            values[0] = algorithm as i32;
-            values[1] = i32::from(accepted);
-            KIND_TEXTURE
+            record_algorithm(texture_algorithm, algorithm)?;
+            let tag = (KIND_TEXTURE << 30) | end_flag;
+            [
+                position.x,
+                position.y,
+                position.z,
+                (u32::from(accepted) | tag) as i32,
+            ]
         }
-        Check::Texture(texture::Check::Optifine(_)) => {
-            return Err("OptiFine Natural Textures require the CPU backend".to_owned());
+        Check::Texture(texture::Check::Optifine(check)) => {
+            let mask_index = (optifine_masks.len() / 2) as u32;
+            if mask_index > MASK_INDEX_MASK {
+                return Err("too many OptiFine observations for the GPU backend".to_owned());
+            }
+            let word0 = u32::from(check.masks[0])
+                | (u32::from(check.masks[1]) << 8)
+                | (u32::from(check.masks[2]) << 16)
+                | (u32::from(check.masks[3]) << 24);
+            let word1 = u32::from(check.masks[4])
+                | (u32::from(check.masks[5]) << 8)
+                | (u32::from(check.sides) << 16);
+            optifine_masks.push(word0);
+            optifine_masks.push(word1);
+            let tag = (KIND_OPTIFINE << 30) | end_flag | mask_index;
+            [position.x, position.y, position.z, tag as i32]
         }
         Check::Offset(check) => {
-            values[0] = i32::from(check.0[0]);
-            values[1] = i32::from(check.0[1]);
-            values[2] = i32::from(check.0[2]);
-            KIND_OFFSET
+            let tag = (KIND_OFFSET << 30) | end_flag;
+            let packed = u32::from(check.0[0]) | (u32::from(check.0[1]) << 16);
+            [
+                position.x,
+                position.z,
+                packed as i32,
+                (u32::from(check.0[2]) | tag) as i32,
+            ]
         }
         Check::Gradient(check) => {
-            let evaluator = gradient.expect("gradient observations have a compiled evaluator");
-            let layer = evaluator.layer();
-            let transition = evaluator.transition();
-            values[0] = i32::from(check.filled);
-            values[1] = layer.start;
-            values[2] = layer.end;
-            values[3] = transition.start;
-            values[4] = transition.end;
-            for (index, cutoff) in evaluator.cutoffs().iter().enumerate().take(7) {
-                values[5 + index] = *cutoff as i32;
-            }
-            let [low, high] = evaluator.rng_state();
-            values[12] = (low as u32) as i32;
-            values[13] = (low >> 32) as u32 as i32;
-            values[14] = (high as u32) as i32;
-            values[15] = (high >> 32) as u32 as i32;
-            KIND_GRADIENT
+            gradient.expect("gradient observations have a compiled evaluator");
+            let tag = (KIND_GRADIENT << 30) | end_flag;
+            [
+                position.x,
+                position.y,
+                position.z,
+                (u32::from(check.filled) | tag) as i32,
+            ]
         }
     };
-    Ok(GpuCheck { kind, values })
+    Ok(GpuFilter { values })
 }
 
 /// A validated GPU search plan. The adapter is opened separately.
@@ -171,9 +248,11 @@ impl<'a> GpuPlan<'a> {
     pub fn open(&self) -> Result<GpuScanner, String> {
         GpuScanner::new(
             self.tiles.y_range(),
-            self.program.max_blocks,
-            self.program.max_checks,
+            self.program.max_filters,
+            self.program.optifine_masks.len(),
             self.program.max_errors,
+            self.program.texture_algorithm,
+            self.program.mode,
         )
     }
 
@@ -193,8 +272,9 @@ struct SearchKernel {
     pipeline: Box<wgpu::ComputePipeline>,
     bind_group: wgpu::BindGroup,
     params: wgpu::Buffer,
-    blocks: wgpu::Buffer,
-    checks: wgpu::Buffer,
+    filters: wgpu::Buffer,
+    boundary: wgpu::Buffer,
+    optifine_masks: wgpu::Buffer,
     results: wgpu::Buffer,
     counters: wgpu::Buffer,
 }
@@ -203,9 +283,11 @@ impl SearchKernel {
     fn new(
         device: &wgpu::Device,
         y_range: IntRange,
-        max_blocks: usize,
-        max_checks: usize,
+        max_filters: usize,
+        max_optifine_words: usize,
         max_errors: i32,
+        texture_algorithm: u32,
+        mode: ProgramMode,
     ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("CoordsFinder search shader"),
@@ -219,6 +301,7 @@ impl SearchKernel {
                 storage_layout_entry(2, true),
                 storage_layout_entry(3, false),
                 storage_layout_entry(4, false),
+                storage_layout_entry(5, true),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -228,16 +311,21 @@ impl SearchKernel {
         });
         let y_span = i64::from(y_range.end) - i64::from(y_range.start);
         let constants = [
+            ("TEXTURE_ALGORITHM", texture_algorithm as f64),
             ("ERROR_TOLERANCE", max_errors as f64),
             ("Y_START", y_range.start as f64),
             ("Y_SPAN", y_span as f64),
         ];
+        let entry_point = match mode {
+            ProgramMode::Weighted => "search_weighted",
+            ProgramMode::Mixed => "search_mixed",
+        };
         let pipeline = Box::new(
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some("CoordsFinder config-specialized search pipeline"),
                 layout: Some(&pipeline_layout),
                 module: &shader,
-                entry_point: Some("search"),
+                entry_point: Some(entry_point),
                 compilation_options: wgpu::PipelineCompilationOptions {
                     constants: &constants,
                     ..Default::default()
@@ -251,16 +339,21 @@ impl SearchKernel {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let blocks = storage_buffer(
+        let filters = storage_buffer(
             device,
-            "search blocks",
-            (max_blocks.max(1) * size_of::<GpuBlock>()) as u64,
+            "search filters",
+            (max_filters.max(1) * size_of::<GpuFilter>()) as u64,
             false,
         );
-        let checks = storage_buffer(
+        let boundary = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("search boundary"),
+            contents: bytemuck::bytes_of(&GpuBoundary::default()),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        });
+        let optifine_masks = storage_buffer(
             device,
-            "search checks",
-            (max_checks.max(1) * size_of::<GpuCheck>()) as u64,
+            "search optifine masks",
+            (max_optifine_words.max(2) * size_of::<u32>()) as u64,
             false,
         );
         let result_bytes = u64::from(RESULT_CAPACITY) * size_of::<GpuResult>() as u64;
@@ -277,44 +370,58 @@ impl SearchKernel {
             layout: &bind_group_layout,
             entries: &[
                 binding(0, &params),
-                binding(1, &blocks),
-                binding(2, &checks),
+                binding(1, &filters),
+                binding(2, &boundary),
                 binding(3, &results),
                 binding(4, &counters),
+                binding(5, &optifine_masks),
             ],
         });
         Self {
             pipeline,
             bind_group,
             params,
-            blocks,
-            checks,
+            filters,
+            boundary,
+            optifine_masks,
             results,
             counters,
         }
     }
 }
 
-/// A GPU scanner with one shared pipeline specialized for one search height range.
+/// A GPU scanner with one shared pipeline specialized for one search configuration.
 pub struct GpuScanner {
     gpu: GpuDevice,
     kernel: SearchKernel,
     y_range: IntRange,
+    mode: ProgramMode,
 }
 
 impl GpuScanner {
     fn new(
         y_range: IntRange,
-        max_blocks: usize,
-        max_checks: usize,
+        max_filters: usize,
+        max_optifine_words: usize,
         max_errors: i32,
+        texture_algorithm: u32,
+        mode: ProgramMode,
     ) -> Result<Self, String> {
         let gpu = GpuDevice::open(wgpu::Features::SHADER_INT64)?;
-        let kernel = SearchKernel::new(&gpu.device, y_range, max_blocks, max_checks, max_errors);
+        let kernel = SearchKernel::new(
+            &gpu.device,
+            y_range,
+            max_filters,
+            max_optifine_words,
+            max_errors,
+            texture_algorithm,
+            mode,
+        );
         Ok(Self {
             gpu,
             kernel,
             y_range,
+            mode,
         })
     }
 
@@ -336,8 +443,22 @@ impl GpuScanner {
         mut progress: impl FnMut(u64, usize),
         cancelled: impl Fn() -> bool,
     ) -> Result<(), String> {
-        if self.y_range != plan.y_range() {
+        if self.y_range != plan.y_range() || self.mode != program.mode {
             return Err("GPU scanner was used with a different shader configuration".to_owned());
+        }
+        if program.mode == ProgramMode::Mixed {
+            self.gpu.queue.write_buffer(
+                &self.kernel.boundary,
+                0,
+                bytemuck::bytes_of(&program.boundary),
+            );
+        }
+        if !program.optifine_masks.is_empty() {
+            self.gpu.queue.write_buffer(
+                &self.kernel.optifine_masks,
+                0,
+                bytemuck::cast_slice(&program.optifine_masks),
+            );
         }
         let mut candidates = 0_u64;
         let mut pending = Vec::new();
@@ -345,23 +466,17 @@ impl GpuScanner {
             if cancelled() {
                 break;
             }
-            let direction = &program.directions[item.direction_index];
-            self.gpu.queue.write_buffer(
-                &self.kernel.blocks,
-                0,
-                bytemuck::cast_slice(&direction.blocks),
-            );
-            self.gpu.queue.write_buffer(
-                &self.kernel.checks,
-                0,
-                bytemuck::cast_slice(&direction.checks),
-            );
+            let filters = &program.filters[item.direction_index];
+            self.gpu
+                .queue
+                .write_buffer(&self.kernel.filters, 0, bytemuck::cast_slice(filters));
+            let count = filters.len() as u32;
             pending.push(item);
             while let Some(part) = pending.pop() {
                 if cancelled() {
                     break 'tiles;
                 }
-                match self.dispatch(&part, direction.blocks.len() as u32)? {
+                match self.dispatch(&part, count)? {
                     Some(matches) if !matches.is_empty() => sink(&matches),
                     Some(_) => {}
                     None => {
@@ -380,7 +495,7 @@ impl GpuScanner {
         Ok(())
     }
 
-    fn dispatch(&self, item: &WorkItem, block_count: u32) -> Result<Option<Vec<Match>>, String> {
+    fn dispatch(&self, item: &WorkItem, count: u32) -> Result<Option<Vec<Match>>, String> {
         let x_span = (i64::from(item.end.x) - i64::from(item.start.x)) as u32;
         let y_span = (i64::from(item.end.y) - i64::from(item.start.y)) as u32;
         let z_span = (i64::from(item.end.z) - i64::from(item.start.z)) as u32;
@@ -403,7 +518,7 @@ impl GpuScanner {
             x_span,
             z_span,
             item.direction as u32,
-            block_count,
+            count,
         ];
         self.gpu
             .queue
@@ -571,6 +686,38 @@ mod tests {
     #[test]
     fn gpu_matches_cpu_for_combined_rules_when_available() {
         assert_gpu_matches_cpu(include_str!("../../examples/v2.toml"));
+        assert_gpu_matches_cpu(
+            r#"
+schema = 2
+[game]
+edition = "java"
+game_version = "1.21.4"
+texture_rule = "optifine/natural-v1"
+offset_rule = "java/block-offset-v1"
+[search]
+x_range = [0, 5]
+y_range = [0, 2]
+z_range = [0, 5]
+headings = [0, 90]
+max_errors = 1
+[[faces]]
+pos = [0, 0, 0]
+block = "minecraft:birch_log"
+face = "up"
+turn = 180
+mirror = true
+[[faces]]
+pos = [0, 0, 0]
+block = "minecraft:birch_log"
+face = "north"
+turn = 0
+mirror = true
+[[offsets]]
+pos = [0, 0, 1]
+block = "minecraft:pointed_dripstone"
+codes = { x = 2, z = 10 }
+"#,
+        );
         assert_gpu_matches_cpu(
             r#"
 schema = 2

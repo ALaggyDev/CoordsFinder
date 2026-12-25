@@ -82,7 +82,7 @@ fn optifine_json_uses_world_face_and_xyz_with_java_overflow() {
       ]
     }"#, "stdin").unwrap();
     assert_eq!(search.info().format, InputFormat::Json);
-    assert!(search.gpu_plan().is_err());
+    assert!(search.gpu_plan().is_ok());
     assert_eq!(
         matches(&search),
         [Match {

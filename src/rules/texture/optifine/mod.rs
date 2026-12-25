@@ -101,8 +101,8 @@ const SIDE_SEEDS: [i32; 6] = [
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Check {
-    masks: [u8; 6],
-    sides: u8,
+    pub(crate) masks: [u8; 6],
+    pub(crate) sides: u8,
 }
 
 impl Check {
