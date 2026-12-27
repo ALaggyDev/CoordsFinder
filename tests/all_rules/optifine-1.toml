@@ -1,0 +1,462 @@
+# THE OPTIFINE IMPLEMENTATION IS BROKEN CURRENTLY. REFERENCE ONLY.
+schema = 2
+
+[game]
+edition = "java"
+game_version = "1.20.1"
+texture_rule = "optifine/natural-v1"
+
+[search]
+x_range = [-300, 301]
+y_range = [-64, 320]
+z_range = [-300, 301]
+headings = [0, 90, 180, 270]
+max_errors = 0
+
+[[faces]]
+pos = [0, 0, 0]
+block = "minecraft:stone"
+face = "up"
+turn = 270
+mirror = false
+
+[[faces]]
+pos = [-2, 0, 0]
+block = "minecraft:stone"
+face = "up"
+turn = 270
+mirror = false
+
+[[faces]]
+pos = [-1, 2, -3]
+block = "minecraft:stone"
+face = "up"
+turn = 270
+mirror = false
+
+[[faces]]
+pos = [0, 0, -1]
+block = "minecraft:stone"
+face = "up"
+turn = 90
+mirror = false
+
+[[faces]]
+pos = [-2, 0, -1]
+block = "minecraft:stone"
+face = "up"
+turn = 90
+mirror = false
+
+[[faces]]
+pos = [-1, 0, 0]
+block = "minecraft:stone"
+face = "up"
+turn = 90
+mirror = false
+
+[[faces]]
+pos = [-2, 2, -3]
+block = "minecraft:stone"
+face = "up"
+turn = 270
+mirror = true
+
+[[faces]]
+pos = [-1, 0, -1]
+block = "minecraft:stone"
+face = "up"
+turn = 90
+mirror = true
+
+[[faces]]
+pos = [0, 2, -3]
+block = "minecraft:stone"
+face = "up"
+turn = 90
+mirror = true
+
+[[faces]]
+pos = [3, 1, 0]
+block = "minecraft:deepslate"
+face = "south"
+turn = 0
+mirror = true
+
+[[faces]]
+pos = [3, 2, -1]
+block = "minecraft:deepslate"
+face = "up"
+turn = 270
+mirror = true
+
+[[faces]]
+pos = [2, 1, -4]
+block = "minecraft:deepslate"
+face = "up"
+turn = 270
+mirror = true
+
+[[faces]]
+pos = [1, 0, 0]
+block = "minecraft:deepslate"
+face = "up"
+turn = 90
+mirror = true
+
+[[faces]]
+pos = [-9, 0, 5]
+block = "minecraft:grass_block"
+face = "up"
+turn = 270
+mirror = false
+
+[[faces]]
+pos = [-5, -1, 4]
+block = "minecraft:grass_block"
+face = "up"
+turn = 270
+mirror = false
+
+[[faces]]
+pos = [-7, 0, 4]
+block = "minecraft:grass_block"
+face = "up"
+turn = 270
+mirror = false
+
+[[faces]]
+pos = [-5, -1, 2]
+block = "minecraft:grass_block"
+face = "up"
+turn = 270
+mirror = false
+
+[[faces]]
+pos = [7, 0, -7]
+block = "minecraft:grass_block"
+face = "up"
+turn = 270
+mirror = false
+
+[[faces]]
+pos = [2, -1, 3]
+block = "minecraft:grass_block"
+face = "up"
+turn = 180
+mirror = false
+
+[[faces]]
+pos = [2, -1, 2]
+block = "minecraft:grass_block"
+face = "up"
+turn = 0
+mirror = false
+
+[[faces]]
+pos = [1, -1, 2]
+block = "minecraft:grass_block"
+face = "up"
+turn = 180
+mirror = false
+
+[[faces]]
+pos = [1, -1, 3]
+block = "minecraft:grass_block"
+face = "up"
+turn = 0
+mirror = false
+
+[[faces]]
+pos = [-1, -1, 3]
+block = "minecraft:grass_block"
+face = "up"
+turn = 180
+mirror = false
+
+[[faces]]
+pos = [7, 0, -6]
+block = "minecraft:grass_block"
+face = "up"
+turn = 180
+mirror = false
+
+[[faces]]
+pos = [0, -1, 2]
+block = "minecraft:grass_block"
+face = "up"
+turn = 180
+mirror = false
+
+[[faces]]
+pos = [-1, -1, 2]
+block = "minecraft:grass_block"
+face = "up"
+turn = 0
+mirror = false
+
+[[faces]]
+pos = [-5, -1, 3]
+block = "minecraft:grass_block"
+face = "up"
+turn = 180
+mirror = false
+
+[[faces]]
+pos = [-9, 0, 4]
+block = "minecraft:grass_block"
+face = "up"
+turn = 180
+mirror = false
+
+[[faces]]
+pos = [-4, -1, 3]
+block = "minecraft:grass_block"
+face = "up"
+turn = 180
+mirror = false
+
+[[faces]]
+pos = [-2, -1, 2]
+block = "minecraft:grass_block"
+face = "up"
+turn = 180
+mirror = false
+
+[[faces]]
+pos = [-2, -1, 3]
+block = "minecraft:grass_block"
+face = "up"
+turn = 180
+mirror = false
+
+[[faces]]
+pos = [-1, -1, 5]
+block = "minecraft:grass_block"
+face = "up"
+turn = 90
+mirror = false
+
+[[faces]]
+pos = [-2, -1, 5]
+block = "minecraft:grass_block"
+face = "up"
+turn = 90
+mirror = false
+
+[[faces]]
+pos = [-1, -1, 4]
+block = "minecraft:grass_block"
+face = "up"
+turn = 90
+mirror = false
+
+[[faces]]
+pos = [0, -1, 4]
+block = "minecraft:grass_block"
+face = "up"
+turn = 90
+mirror = false
+
+[[faces]]
+pos = [-2, -1, 4]
+block = "minecraft:grass_block"
+face = "up"
+turn = 90
+mirror = false
+
+[[faces]]
+pos = [0, -1, 3]
+block = "minecraft:grass_block"
+face = "up"
+turn = 90
+mirror = false
+
+[[faces]]
+pos = [-3, -1, 3]
+block = "minecraft:grass_block"
+face = "up"
+turn = 90
+mirror = false
+
+[[faces]]
+pos = [-3, -1, 2]
+block = "minecraft:grass_block"
+face = "up"
+turn = 90
+mirror = false
+
+[[faces]]
+pos = [-8, 0, 4]
+block = "minecraft:grass_block"
+face = "up"
+turn = 90
+mirror = false
+
+[[faces]]
+pos = [-4, -1, 2]
+block = "minecraft:grass_block"
+face = "up"
+turn = 90
+mirror = false
+
+[[faces]]
+pos = [-7, 0, 5]
+block = "minecraft:grass_block"
+face = "up"
+turn = 90
+mirror = false
+
+[[faces]]
+pos = [-8, 0, 5]
+block = "minecraft:grass_block"
+face = "up"
+turn = 90
+mirror = false
+
+[[faces]]
+pos = [-10, 0, -2]
+block = "minecraft:grass_block"
+face = "up"
+turn = 90
+mirror = false
+
+[[faces]]
+pos = [-3, -1, 4]
+block = "minecraft:grass_block"
+face = "up"
+turn = 270
+mirror = false
+
+[[faces]]
+pos = [0, 2, -3]
+block = "minecraft:stone"
+face = "south"
+turn = 0
+mirror = true
+
+[[faces]]
+pos = [-4, -1, 4]
+block = "minecraft:grass_block"
+face = "up"
+turn = 180
+mirror = false
+
+[[faces]]
+pos = [1, 1, -3]
+block = "minecraft:deepslate"
+face = "up"
+turn = 90
+mirror = false
+
+[[faces]]
+pos = [-3, 0, 0]
+block = "minecraft:netherrack"
+face = "up"
+turn = 270
+mirror = false
+
+[[faces]]
+pos = [-4, 2, -3]
+block = "minecraft:netherrack"
+face = "up"
+turn = 270
+mirror = false
+
+[[faces]]
+pos = [-3, 0, -1]
+block = "minecraft:netherrack"
+face = "up"
+turn = 0
+mirror = false
+
+[[faces]]
+pos = [-5, 2, -3]
+block = "minecraft:netherrack"
+face = "up"
+turn = 0
+mirror = false
+
+[[faces]]
+pos = [-6, 1, 0]
+block = "minecraft:netherrack"
+face = "up"
+turn = 90
+mirror = false
+
+[[faces]]
+pos = [-6, 2, -2]
+block = "minecraft:netherrack"
+face = "south"
+turn = 90
+mirror = false
+
+[[faces]]
+pos = [3, 2, -1]
+block = "minecraft:deepslate"
+face = "south"
+turn = 0
+mirror = true
+
+[[faces]]
+pos = [-4, 0, 0]
+block = "minecraft:netherrack"
+face = "south"
+turn = 0
+mirror = false
+
+[[faces]]
+pos = [-5, 0, 0]
+block = "minecraft:netherrack"
+face = "up"
+turn = 0
+mirror = false
+
+[[faces]]
+pos = [-4, 0, -2]
+block = "minecraft:netherrack"
+face = "up"
+turn = 270
+mirror = false
+
+[[faces]]
+pos = [-5, 1, -2]
+block = "minecraft:netherrack"
+face = "up"
+turn = 0
+mirror = false
+
+[[faces]]
+pos = [-5, 1, -2]
+block = "minecraft:netherrack"
+face = "south"
+turn = 0
+mirror = false
+
+[[faces]]
+pos = [-4, 1, -3]
+block = "minecraft:netherrack"
+face = "south"
+turn = 270
+mirror = false
+
+[[faces]]
+pos = [-5, 1, -2]
+block = "minecraft:netherrack"
+face = "east"
+turn = 90
+mirror = false
+
+[[faces]]
+pos = [-4, 0, -1]
+block = "minecraft:netherrack"
+face = "up"
+turn = 90
+mirror = false
+
+[[faces]]
+pos = [-3, 0, 0]
+block = "minecraft:netherrack"
+face = "south"
+turn = 180
+mirror = false

@@ -1,0 +1,350 @@
+# (304, 63, -6)
+schema = 2
+
+[game]
+edition = "java"
+game_version = "1.8-1.12.2"
+texture_rule = "java/vanilla-v1"
+
+[search]
+x_range = [-500, 501]
+y_range = [0, 256]
+z_range = [-500, 501]
+headings = [0, 90, 180, 270]
+max_errors = 0
+
+[[faces]]
+pos = [0, 0, 0]
+block = "minecraft:grass_block"
+face = "up"
+turn = 0
+mirror = false
+
+[[faces]]
+pos = [0, 0, 1]
+block = "minecraft:grass_block"
+face = "up"
+turn = 90
+mirror = false
+
+[[faces]]
+pos = [-9, 0, 5]
+block = "minecraft:grass_block"
+face = "up"
+turn = 90
+mirror = false
+
+[[faces]]
+pos = [1, 0, 1]
+block = "minecraft:grass_block"
+face = "up"
+turn = 180
+mirror = false
+
+[[faces]]
+pos = [0, 0, 2]
+block = "minecraft:grass_block"
+face = "up"
+turn = 180
+mirror = false
+
+[[faces]]
+pos = [-9, 0, 6]
+block = "minecraft:grass_block"
+face = "up"
+turn = 180
+mirror = false
+
+[[faces]]
+pos = [-3, 0, 3]
+block = "minecraft:grass_block"
+face = "up"
+turn = 180
+mirror = false
+
+[[faces]]
+pos = [-10, 0, 3]
+block = "minecraft:grass_block"
+face = "up"
+turn = 180
+mirror = false
+
+[[faces]]
+pos = [-12, 0, 1]
+block = "minecraft:grass_block"
+face = "up"
+turn = 180
+mirror = false
+
+[[faces]]
+pos = [-4, 0, 5]
+block = "minecraft:grass_block"
+face = "up"
+turn = 270
+mirror = false
+
+[[faces]]
+pos = [-2, 0, 3]
+block = "minecraft:grass_block"
+face = "up"
+turn = 0
+mirror = false
+
+[[faces]]
+pos = [-10, 0, 6]
+block = "minecraft:grass_block"
+face = "up"
+turn = 0
+mirror = false
+
+[[faces]]
+pos = [-11, 0, 6]
+block = "minecraft:grass_block"
+face = "up"
+turn = 0
+mirror = false
+
+[[faces]]
+pos = [-12, 0, 6]
+block = "minecraft:grass_block"
+face = "up"
+turn = 0
+mirror = false
+
+[[faces]]
+pos = [-3, 1, 0]
+block = "minecraft:stone"
+face = "up"
+turn = 180
+mirror = true
+
+[[faces]]
+pos = [-3, 1, 1]
+block = "minecraft:stone"
+face = "up"
+turn = 180
+mirror = true
+
+[[faces]]
+pos = [-4, 1, 0]
+block = "minecraft:stone"
+face = "up"
+turn = 180
+mirror = true
+
+[[faces]]
+pos = [-1, 2, 0]
+block = "minecraft:stone"
+face = "up"
+turn = 0
+mirror = false
+
+[[faces]]
+pos = [-4, 1, 1]
+block = "minecraft:stone"
+face = "up"
+turn = 0
+mirror = false
+
+[[faces]]
+pos = [-3, 3, -2]
+block = "minecraft:stone"
+face = "up"
+turn = 0
+mirror = false
+
+[[faces]]
+pos = [-4, 3, -2]
+block = "minecraft:stone"
+face = "up"
+turn = 0
+mirror = false
+
+[[faces]]
+pos = [-2, 3, -2]
+block = "minecraft:stone"
+face = "up"
+turn = 0
+mirror = false
+
+[[faces]]
+pos = [-3, 3, -2]
+block = "minecraft:stone"
+face = "south"
+turn = 0
+mirror = false
+
+[[faces]]
+pos = [-4, 3, -2]
+block = "minecraft:stone"
+face = "south"
+turn = 0
+mirror = false
+
+[[faces]]
+pos = [-4, 0, 6]
+block = "minecraft:grass_block"
+face = "up"
+turn = 90
+mirror = false
+
+[[faces]]
+pos = [0, 0, 3]
+block = "minecraft:grass_block"
+face = "up"
+turn = 270
+mirror = false
+
+[[faces]]
+pos = [-1, 2, -2]
+block = "minecraft:stone"
+face = "up"
+turn = 180
+mirror = true
+
+[[faces]]
+pos = [-12, 0, 2]
+block = "minecraft:grass_block"
+face = "up"
+turn = 180
+mirror = false
+
+[[faces]]
+pos = [-6, 0, 7]
+block = "minecraft:grass_block"
+face = "up"
+turn = 90
+mirror = false
+
+[[faces]]
+pos = [5, 0, -7]
+block = "minecraft:grass_block"
+face = "up"
+turn = 90
+mirror = false
+
+[[faces]]
+pos = [-7, 0, 7]
+block = "minecraft:grass_block"
+face = "up"
+turn = 270
+mirror = false
+
+[[faces]]
+pos = [-9, 0, 7]
+block = "minecraft:grass_block"
+face = "up"
+turn = 90
+mirror = false
+
+[[faces]]
+pos = [-8, 0, 7]
+block = "minecraft:grass_block"
+face = "up"
+turn = 0
+mirror = false
+
+[[faces]]
+pos = [-1, 0, 3]
+block = "minecraft:grass_block"
+face = "up"
+turn = 90
+mirror = false
+
+[[faces]]
+pos = [-2, 0, 4]
+block = "minecraft:grass_block"
+face = "up"
+turn = 180
+mirror = false
+
+[[faces]]
+pos = [-9, 0, 4]
+block = "minecraft:grass_block"
+face = "up"
+turn = 90
+mirror = false
+
+[[faces]]
+pos = [-3, 1, -1]
+block = "minecraft:stone"
+face = "up"
+turn = 0
+mirror = false
+
+[[faces]]
+pos = [-2, 1, 1]
+block = "minecraft:stone"
+face = "south"
+turn = 0
+mirror = false
+
+[[faces]]
+pos = [-1, 0, 0]
+block = "minecraft:grass_block"
+face = "up"
+turn = 0
+mirror = false
+
+[[faces]]
+pos = [-3, 1, 1]
+block = "minecraft:stone"
+face = "south"
+turn = 0
+mirror = true
+
+[[faces]]
+pos = [-3, 2, -2]
+block = "minecraft:stone"
+face = "south"
+turn = 0
+mirror = true
+
+[[faces]]
+pos = [-3, 0, 2]
+block = "minecraft:grass_block"
+face = "up"
+turn = 0
+mirror = false
+
+[[faces]]
+pos = [-6, 2, -2]
+block = "minecraft:netherrack"
+face = "east"
+turn = 180
+mirror = false
+
+[[faces]]
+pos = [-7, 2, -1]
+block = "minecraft:netherrack"
+face = "up"
+turn = 90
+mirror = false
+
+[[faces]]
+pos = [-6, 2, -2]
+block = "minecraft:netherrack"
+face = "up"
+turn = 90
+mirror = false
+
+[[faces]]
+pos = [-6, 1, 1]
+block = "minecraft:netherrack"
+face = "up"
+turn = 180
+mirror = false
+
+[[faces]]
+pos = [-5, 1, 1]
+block = "minecraft:netherrack"
+face = "up"
+turn = 180
+mirror = false
+
+[[faces]]
+pos = [-8, 2, -1]
+block = "minecraft:netherrack"
+face = "up"
+turn = 0
+mirror = false
