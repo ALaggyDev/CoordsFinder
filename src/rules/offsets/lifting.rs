@@ -241,7 +241,7 @@ mod tests {
     use crate::backend::cpu::CpuScanner;
     use crate::config::legacy::LegacyConfig;
     use crate::rules::texture::legacy::{RotationInfo, prepare_filters};
-    use crate::rules::texture::{TextureAlgorithm, get_texture};
+    use crate::rules::texture::{TextureAlgorithm, get_texture, visible_four_way};
     use crate::search::Search;
     use crate::types::{Int3, Match};
 
@@ -368,7 +368,10 @@ mod tests {
                         0,
                         0,
                         0,
-                        get_texture(algorithm, origin.0, 0, origin.1, 4),
+                        visible_four_way(
+                            algorithm,
+                            get_texture(algorithm, origin.0, 0, origin.1, 16),
+                        ),
                         false,
                     ),
                     RotationInfo::new(1, 0, 0, 0, algorithm != TextureAlgorithm::Bedrock),

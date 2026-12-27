@@ -167,10 +167,9 @@ sampler!(Bedrock, |x, y, z, variants| {
         .wrapping_mul(0x285b825)
         .wrapping_add(11)
         .wrapping_mul(seed);
-    let rotation = (mixed >> 24) & 3;
-    // Swap rotations 2 and 3 without branching. Bedrock has only four states,
-    // including when the scanner requests a 16-way index for its shared masks.
-    ((rotation ^ (rotation >> 1)) as u8) % variants
+    // Bedrock has only four rotation states, even when the shared mask
+    // indices request a 16-way variant.
+    (((mixed >> 24) & 3) as u8) % variants
 });
 
 /// Samples an algorithm selected at runtime.
@@ -199,13 +198,13 @@ mod tests {
             (0, 0, 0, 0),
             (1, 2, 3, 1),
             (-1, -2, -3, 1),
-            (353, -60, -53, 3),
+            (353, -60, -53, 2),
             (-29_999_984, -64, 29_999_983, 0),
-            (29_999_999, 319, -29_999_999, 2),
+            (29_999_999, 319, -29_999_999, 3),
             (-538, 67, -575, 1),
             (17, -4, -31, 1),
             (i32::MIN, i32::MIN, i32::MIN, 0),
-            (i32::MAX, i32::MAX, i32::MAX, 3),
+            (i32::MAX, i32::MAX, i32::MAX, 2),
             (i32::MAX, i32::MIN, -1, 1),
             (i32::MIN, i32::MAX, 1, 1),
         ] {
@@ -233,10 +232,7 @@ mod tests {
                 ^ (y as u32 as u128))
                 & 0xffff_ffff;
             let mixed = ((seed * 0x285b825 + 11) * seed) as u32;
-            let mut expected = ((mixed >> 24) & 3) as u8;
-            if expected & 2 != 0 {
-                expected ^= 1;
-            }
+            let expected = ((mixed >> 24) & 3) as u8;
             assert_eq!(Bedrock::sample(x, y, z, 4), expected);
         }
     }

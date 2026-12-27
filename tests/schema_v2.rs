@@ -69,6 +69,47 @@ mirror = false
 }
 
 #[test]
+fn bedrock_raw_rotation_ids_follow_rendering_turns() {
+    let search = Search::parse(
+        r#"
+schema = 2
+[game]
+edition = "bedrock"
+game_version = "26.71"
+texture_rule = "bedrock/isotropic-v1"
+[search]
+x_range = [0, 1]
+y_range = [0, 1]
+z_range = [0, 1]
+[[faces]]
+pos = [0, 0, 1]
+block = "minecraft:netherrack"
+face = "up"
+turn = 270
+mirror = false
+[[faces]]
+pos = [0, 0, 2]
+block = "minecraft:netherrack"
+face = "up"
+turn = 180
+mirror = false
+"#,
+        "bedrock.toml",
+    )
+    .unwrap();
+    assert_eq!(
+        matches(&search),
+        [Match {
+            x: 0,
+            y: 0,
+            z: 0,
+            direction: 0,
+            mismatches: 0
+        }]
+    );
+}
+
+#[test]
 fn optifine_json_uses_world_face_and_xyz_with_java_overflow() {
     // Reference random indices at (1234, -54, -75): up=0, north=4, east=6.
     let search = Search::parse(r#"{

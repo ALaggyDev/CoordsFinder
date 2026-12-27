@@ -57,7 +57,7 @@ Minecraft netherrack chooses one of 16 weighted models. The X rotation is `90 * 
 
 A `CompiledRotation` stores a signed 32-bit XYZ offset and a 16-bit acceptance mask. Bit `i` accepts sample `i`. The compiler intersects masks for multiple faces of the same block and sorts the remaining masks by the number of accepted indices. Empty masks become forced block errors for that heading.
 
-Vanilla-3 takes the high two bits of the 16-way sample for a four-entry model. Vanilla-1, Vanilla-2, Sodium-1, and Sodium-2 use the low two bits. Bedrock samples rotations directly and uses bits 0 through 3. The GPU filter layout is four 32-bit words for the three offsets and the mask.
+Vanilla-3 takes the high two bits of the 16-way sample for a four-entry model. Vanilla-1, Vanilla-2, Sodium-1, and Sodium-2 use the low two bits. Bedrock returns raw rotation IDs 0 through 3 and uses bits 0 through 3; `visible_four_way` maps embedded Bedrock IDs 2 and 3 to clockwise turns 270° and 180° so the editor-facing `turn` values stay in Java order. The GPU filter layout is four 32-bit words for the three offsets and the mask.
 
 OptiFine Natural Textures looks up the default setting for the block and world face. It hashes the position and world face side in X, Z, Y order, with Java signed shifts and wrapping integer arithmetic. Each world face has its own eight-state mask for the low three hash bits. Opposite texture turns on up and down faces account for which side of the block the screenshot viewer sees.
 

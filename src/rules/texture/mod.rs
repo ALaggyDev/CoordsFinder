@@ -8,6 +8,8 @@ pub(crate) mod optifine;
 mod weighted;
 
 pub(crate) use faces::Rule;
+#[cfg(test)]
+pub(crate) use weighted::visible_four_way;
 pub(crate) use weighted::{TextureAlgorithm, get_texture, legacy};
 
 pub(crate) enum Compiled {

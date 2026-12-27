@@ -12,6 +12,8 @@ pub(crate) mod legacy;
 mod models;
 mod sampler;
 
+#[cfg(test)]
+pub(crate) use models::visible_four_way;
 pub(crate) use sampler::{TextureAlgorithm, get_texture};
 
 pub(crate) struct Compiled {

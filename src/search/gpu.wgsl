@@ -135,8 +135,7 @@ fn texture_variant(algorithm: u32, x: i32, y: i32, z: i32) -> u32 {
     if algorithm == 5u {
         let seed = u32(z) * 0x6ebfff5u ^ u32(x) * 0x2fc20fu ^ u32(y);
         let mixed = (seed * 0x285b825u + 11u) * seed;
-        let rotation = (mixed >> 24u) & 3u;
-        return rotation ^ (rotation >> 1u);
+        return (mixed >> 24u) & 3u;
     }
     if algorithm == 0u {
         return absolute_modulo_16(coord_seed_legacy(x, y, z));

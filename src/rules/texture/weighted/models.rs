@@ -42,6 +42,8 @@ fn face_index(face: Face) -> usize {
 pub(crate) fn visible_four_way(algorithm: TextureAlgorithm, index: u8) -> u8 {
     match algorithm {
         TextureAlgorithm::Vanilla3 => index >> 2,
+        // Bedrock renders raw rotation IDs 2 and 3 as 270 and 180 degrees.
+        TextureAlgorithm::Bedrock => (index & 3) ^ ((index & 3) >> 1),
         _ => index & 3,
     }
 }
@@ -52,7 +54,9 @@ pub(super) fn observed_mask(
 ) -> Result<u16, String> {
     let face = observed.face;
     if algorithm == TextureAlgorithm::Bedrock {
-        return Ok(matching_indices(observed, 4, |turns| (turns, false)));
+        return Ok(matching_indices(observed, 4, |index| {
+            (visible_four_way(algorithm, index), false)
+        }));
     }
     let four_way = |index| visible_four_way(algorithm, index);
     let mask = match observed.block {
@@ -108,4 +112,17 @@ fn matching_indices(
         let (turns, mirror) = transform(index);
         mask | (u16::from(observed.accepts(turns, mirror)) << index)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bedrock_raw_rotation_ids_map_to_clockwise_turns() {
+        assert_eq!(
+            [0, 1, 2, 3].map(|index| visible_four_way(TextureAlgorithm::Bedrock, index)),
+            [0, 1, 3, 2]
+        );
+    }
 }

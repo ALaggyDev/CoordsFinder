@@ -690,6 +690,32 @@ mod tests {
             r#"
 schema = 2
 [game]
+edition = "bedrock"
+game_version = "26.71"
+texture_rule = "bedrock/isotropic-v1"
+[search]
+x_range = [0, 1]
+y_range = [0, 1]
+z_range = [0, 1]
+headings = [0, 90, 180, 270]
+[[faces]]
+pos = [0, 0, 1]
+block = "minecraft:netherrack"
+face = "up"
+turn = 270
+mirror = false
+[[faces]]
+pos = [0, 0, 2]
+block = "minecraft:netherrack"
+face = "up"
+turn = 180
+mirror = false
+"#,
+        );
+        assert_gpu_matches_cpu(
+            r#"
+schema = 2
+[game]
 edition = "java"
 game_version = "1.21.4"
 texture_rule = "optifine/natural-v1"

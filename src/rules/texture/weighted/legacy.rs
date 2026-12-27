@@ -336,8 +336,8 @@ mod tests {
             for x in -12..=12 {
                 for y in -3..=3 {
                     let z = x * 17 - y * 31;
-                    let expected = get_texture(algorithm, x, y, z, 4);
                     let index = get_texture(algorithm, x, y, z, 16);
+                    let expected = visible_four_way(algorithm, index);
                     let full = RotationInfo::new(0, 0, 0, expected, false);
                     let side = RotationInfo::new(0, 0, 0, expected & 1, true);
                     assert_ne!(acceptance_mask(full, algorithm) & (1 << index), 0);
