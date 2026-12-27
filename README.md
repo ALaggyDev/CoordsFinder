@@ -48,36 +48,30 @@ The executable is `target/release/coordsfinder` (`coordsfinder.exe` on Windows).
 
 ## Run
 
-Pass a TOML, JSON, or legacy `.conf` config as the first argument. Running CoordsFinder from a terminal without arguments displays help. You can also pipe a config into CoordsFinder or pass `-` to read it from stdin.
+Pass a schema v2 TOML or JSON file or a legacy `.conf` file directly to CoordsFinder. Run `coordsfinder` on its own in a terminal, or use `coordsfinder interactive`, to open the keyboard-driven launcher.
 
 ```sh
 coordsfinder ./examples/v2.toml
-coordsfinder --validate ./examples/v2.toml
-coordsfinder --validate - < ./examples/v2.toml
-# In PowerShell
-# Get-Content -Raw ./examples/v2.toml | coordsfinder --validate -
+coordsfinder inspect ./examples/v2.toml
+coordsfinder rules
 ```
 
-CLI options:
-
-```text
--b, --backend <auto|cpu|gpu>  Select the execution backend (default: auto)
--t, --threads <N>             Set the CPU worker count
--e, --validate                Validate and summarize without scanning
--o, --output <FILE>           Also append matches to FILE
-    --list-rules              List schema v2 rule IDs
-    --example                 Print a runnable schema v2 TOML config
--h, --help                    Show all options
--v, --version                 Show the version
-```
-
-For example, to select the CPU backend explicitly and use eight worker threads:
+Use `coordsfinder scan CONFIG` to name the scan subcommand explicitly. Pass `-` as the config path to read stdin. In a terminal, paste the config, then type `EOF` on its own line and press Enter. Enter `-` at the launcher's config prompt to paste there too. Piped input reads to the end of the stream.
 
 ```sh
-coordsfinder --backend cpu --threads 8 ./example.conf
+coordsfinder inspect - < ./examples/v2.toml
+# PowerShell
+# Get-Content -Raw ./examples/v2.toml | coordsfinder inspect -
 ```
 
-Matches stream to stdout. Plans, device details, progress, and the final count go to stderr. Use `--output matches.txt` to append a copy of each match to a file. Press Ctrl+C to stop the search.
+Matches stream to stdout in a coordinate table. Use `--format jsonl` for one JSON object per match with `x`, `y`, `z`, `heading` in degrees, and `mismatches`. Unknown heights appear as `?` in the table and `null` in JSONL. Use `--output FILE` to append a plain copy in the chosen format.
+
+```sh
+coordsfinder ./example.conf --backend cpu --threads 8
+coordsfinder ./examples/v2.toml --format jsonl --output matches.jsonl
+```
+
+Plans, device details, progress, and the final count go to stderr. The live display shows percent complete, elapsed time, estimated time remaining, throughput, and match count. Use `--progress log` for periodic lines or `--progress off` to hide progress. Color follows terminal support by default and can be controlled with `--color always` or `--color never`. Press Ctrl+C to stop a scan with exit code 130. Use `coordsfinder --help` for commands and `coordsfinder scan --help` for scan options.
 
 ## Schema v2
 
@@ -174,7 +168,7 @@ gpuTileSize = (8192, 8192)
 verbose = false
 ```
 
-The selected backend uses its matching tile size, which determines the X/Z area scanned per work item. The legacy `cudaTileSize` name is accepted as an alias for `gpuTileSize`, so existing configs continue to work. Verbose mode prints progress for every work item.
+The selected backend uses its matching tile size, which determines the X/Z area scanned per work item. The legacy `cudaTileSize` name is accepted as an alias for `gpuTileSize`, so existing configs continue to work. Verbose mode prints a progress line for every work item unless `--progress off` is set.
 
 ### Filters
 

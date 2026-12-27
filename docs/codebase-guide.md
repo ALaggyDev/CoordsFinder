@@ -38,8 +38,11 @@ src/
     cpu.rs                    CPU work scheduling and callback serialization
     gpu.rs                    wgpu device lifecycle and buffer readback
   cli/
-    mod.rs                    Arguments, stdin, and backend selection
-    report.rs                 Summaries, progress, and streamed matches
+    mod.rs                    Command options, dispatch, and config input
+    report.rs                 Terminal styles, configuration, and plan summaries
+    results.rs                Streamed table and JSONL matches
+    scan.rs                   Backend selection, cancellation, and progress
+    wizard.rs                 Interactive launcher and scan setup
 ```
 
 ## Input to execution

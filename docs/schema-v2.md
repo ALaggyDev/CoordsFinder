@@ -1,6 +1,6 @@
 # CoordsFinder schema v2
 
-TOML and JSON use the same field names. Start with the runnable [TOML example](../examples/v2.toml) or print it with `coordsfinder --example`. Run `coordsfinder --validate SEARCH.toml` to see the resolved rules, bounds, and eligible backend plans.
+TOML and JSON use the same field names. Start with the runnable [TOML example](../examples/v2.toml). Run `coordsfinder inspect SEARCH.toml` to see the resolved rules, bounds, and eligible backend plans.
 
 ## Game and search settings
 
