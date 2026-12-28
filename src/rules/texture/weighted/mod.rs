@@ -47,7 +47,7 @@ pub(super) fn compile(
 }
 
 impl Compiled {
-    pub(super) fn warning(&self, headings: &[i32]) -> Option<String> {
+    pub(crate) fn warning(&self, headings: &[i32]) -> Option<String> {
         let conflicts_by_direction: Vec<_> = headings
             .iter()
             .zip(&self.masks)
@@ -80,7 +80,7 @@ impl Compiled {
         ))
     }
 
-    pub(super) fn into_checks(self) -> Vec<Vec<(Int3, Check)>> {
+    pub(crate) fn into_checks(self) -> Vec<Vec<(Int3, Check)>> {
         let algorithm = self.algorithm;
         self.masks
             .into_iter()
@@ -90,7 +90,7 @@ impl Compiled {
                     .map(|(pos, accepted)| {
                         (
                             pos,
-                            Check::Weighted {
+                            Check {
                                 algorithm,
                                 accepted,
                             },

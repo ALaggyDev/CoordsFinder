@@ -204,7 +204,7 @@ impl Search {
         let warning = textures
             .as_ref()
             .and_then(|compiled| compiled.warning(&settings.headings));
-        let texture_checks = textures.map(texture::Compiled::into_checks);
+        let texture_checks = textures.map(|compiled| compiled.into_checks());
         let offset_search = offsets::compile(
             offsets,
             game.edition,

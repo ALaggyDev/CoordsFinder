@@ -110,33 +110,6 @@ mirror = false
 }
 
 #[test]
-fn optifine_json_uses_world_face_and_xyz_with_java_overflow() {
-    // Reference random indices at (1234, -54, -75): up=0, north=4, east=6.
-    let search = Search::parse(r#"{
-      "schema": 2,
-      "game": { "edition": "java", "game_version": "1.21.4", "texture_rule": "optifine/natural-v1" },
-      "search": { "x_range": [0, 1], "y_range": [0, 1], "z_range": [0, 1], "headings": [90] },
-      "faces": [
-        { "pos": [-75, -54, -1234], "block": "minecraft:netherrack", "face": "north", "turn": 180, "mirror": true },
-        { "pos": [-75, -54, -1234], "block": "minecraft:netherrack", "face": "west", "turn": 0, "mirror": true },
-        { "pos": [-75, -54, -1234], "block": "minecraft:netherrack", "face": "up", "turn": 270, "mirror": false }
-      ]
-    }"#, "stdin").unwrap();
-    assert_eq!(search.info().format, InputFormat::Json);
-    assert!(search.gpu_plan().is_ok());
-    assert_eq!(
-        matches(&search),
-        [Match {
-            x: 0,
-            y: 0,
-            z: 0,
-            direction: 90,
-            mismatches: 0
-        }]
-    );
-}
-
-#[test]
 fn gradient_matches_reference_overworld_bedrock_count() {
     // GPBPF's “single probabilistic block” validation vector.
     let search = Search::parse(
@@ -472,51 +445,12 @@ mirror = true
 }
 
 #[test]
-fn optifine_selects_different_defaults_for_bark_and_log_ends() {
-    // At the origin, up has index 6 (4F) and north has index 7 (F).
-    let input = r#"
-schema = 2
-[game]
-edition = "java"
-game_version = "1.21.4"
-texture_rule = "optifine/natural-v1"
-[search]
-x_range = [0, 1]
-y_range = [0, 1]
-z_range = [0, 1]
-[[faces]]
-pos = [0, 0, 0]
-block = "minecraft:birch_log"
-face = "up"
-turn = 180
-mirror = true
-[[faces]]
-pos = [0, 0, 0]
-block = "minecraft:birch_log"
-face = "north"
-turn = 0
-mirror = true
-"#;
-    let search = Search::parse(input, "birch.toml").unwrap();
-    assert_eq!(matches(&search).len(), 1);
-
-    let unknown = input.replace("minecraft:birch_log", "pack:birch_log");
-    let error = Search::parse(&unknown, "birch.toml").err().unwrap();
-    assert!(error.contains("no built-in OptiFine Natural Textures setting"));
-}
-
-#[test]
 fn face_schema_rejects_removed_fields() {
-    let input = include_str!("../examples/v2.toml");
-    for (field, value) in [("natural", "\"4F\""), ("variants", "[]")] {
-        let input = input.replace(
-            "mirror = false",
-            &format!("mirror = false\n{field} = {value}"),
-        );
-        let error = Search::parse(&input, "removed-field.toml").err().unwrap();
-        assert!(
-            error.contains("unknown field") && error.contains(field),
-            "{error}"
-        );
-    }
+    let input = include_str!("../examples/v2.toml")
+        .replace("mirror = false", "mirror = false\nvariants = []");
+    let error = Search::parse(&input, "removed-field.toml").err().unwrap();
+    assert!(
+        error.contains("unknown field") && error.contains("variants"),
+        "{error}"
+    );
 }

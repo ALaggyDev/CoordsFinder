@@ -34,16 +34,6 @@ struct SearchParams {
 @group(0) @binding(3) var<storage, read_write> results: array<SearchResult>;
 // counters[0] is the number of matches; counters[1] is the overflow flag.
 @group(0) @binding(4) var<storage, read_write> counters: array<atomic<u32>>;
-@group(0) @binding(5) var<storage, read> optifine_masks: array<u32>;
-
-const SIDE_SEEDS = array<i32, 6>(
-    606594110i,
-    899148643i,
-    2040629078i,
-    1365218112i,
-    1210325285i,
-    1462734105i,
-);
 
 const JAVA_MULTIPLIER: u64 = 0x5deece66dlu;
 const JAVA_MASK: u64 = 0xfffffffffffflu;
@@ -151,37 +141,6 @@ fn texture_variant(algorithm: u32, x: i32, y: i32, z: i32) -> u32 {
         return absolute_modulo_16(murmurhash3(u64(seed)));
     }
     return absolute_modulo_16(xoroshiro(u64(seed)));
-}
-
-fn optifine_hash(input: i32) -> i32 {
-    var value = input ^ (61i ^ (input >> 16u));
-    value = value + (value << 3u);
-    value = value ^ (value >> 4u);
-    value = value * 668265261i;
-    return value ^ (value >> 15u);
-}
-
-fn optifine_mismatch(mask_index: u32, x: i32, y: i32, z: i32) -> bool {
-    let word0 = optifine_masks[mask_index * 2u];
-    let word1 = optifine_masks[mask_index * 2u + 1u];
-    var sides = word1 >> 16u;
-    while sides != 0u {
-        let side = countTrailingZeros(sides);
-        sides &= sides - 1u;
-        var mask = 0u;
-        if side < 4u {
-            mask = (word0 >> (side * 8u)) & 0xffu;
-        } else {
-            mask = (word1 >> ((side - 4u) * 8u)) & 0xffu;
-        }
-        let hx = optifine_hash(SIDE_SEEDS[side] + x);
-        let hz = optifine_hash(hx + z);
-        let index = u32(optifine_hash(hz + y)) & 7u;
-        if (mask & (1u << index)) == 0u {
-            return true;
-        }
-    }
-    return false;
 }
 
 fn gradient_mismatch(filled: bool, x: i32, y: i32, z: i32) -> bool {
@@ -328,13 +287,6 @@ fn search_mixed(@builtin(global_invocation_id) id: vec3<u32>) {
                 let filled = (tag & 1u) != 0u;
                 failed = gradient_mismatch(
                     filled,
-                    x + entry.values.x,
-                    y + entry.values.y,
-                    z + entry.values.z,
-                );
-            } else {
-                failed = optifine_mismatch(
-                    tag & 0x0fffffffu,
                     x + entry.values.x,
                     y + entry.values.y,
                     z + entry.values.z,

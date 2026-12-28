@@ -49,11 +49,10 @@ pub(crate) struct FaceObservation {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Rule {
     Model(TextureAlgorithm),
-    Optifine,
 }
 
 impl Rule {
-    pub(crate) const IDS: [(&str, Self); 7] = [
+    pub(crate) const IDS: [(&str, Self); 6] = [
         ("java/vanilla-v1", Self::Model(TextureAlgorithm::Vanilla1)),
         ("java/vanilla-v2", Self::Model(TextureAlgorithm::Vanilla2)),
         ("java/vanilla-v3", Self::Model(TextureAlgorithm::Vanilla3)),
@@ -63,7 +62,6 @@ impl Rule {
             "bedrock/isotropic-v1",
             Self::Model(TextureAlgorithm::Bedrock),
         ),
-        ("optifine/natural-v1", Self::Optifine),
     ];
 
     pub(super) fn parse(

@@ -30,14 +30,11 @@ Heading `0` uses screenshot-local coordinates as entered. Heading `90` maps `(x,
 | --- | --- | --- |
 | `java/vanilla-v1`, `java/vanilla-v2`, `java/vanilla-v3` | Java | CPU, wgpu |
 | `sodium/weighted-v1`, `sodium/weighted-v2` | Java with Sodium | CPU, wgpu |
-| `optifine/natural-v1` | Java with OptiFine | CPU, wgpu |
 | `bedrock/isotropic-v1` | Bedrock | CPU, wgpu |
 
 Use `face = "up"`, `"down"`, `"north"`, `"south"`, `"east"`, or `"west"` and `turn = 0`, `90`, `180`, or `270`. Measure the clockwise turn from the reference texture while looking at the named face from outside the block. `mirror = true` means a horizontal flip of the reference texture before the turn. Omit `mirror` if you can observe the angle but cannot determine the flip. The Java and Sodium modes use the same version families as their [legacy algorithms](../README.md#algorithm).
 
 Java and Sodium select built-in vanilla models by block ID, including dirt, netherrack, stone, and upright deepslate. [Minecraft model and UV data](https://mcasset.cloud/1.21.11/assets/minecraft/blockstates/stone.json)
-
-OptiFine selects a built-in Natural Textures setting by block ID and face. For example, birch log bark can mirror, while its ends can rotate and mirror. The lookup uses canonical vanilla models, including upright logs, and requires a full-UV face with a fixed base orientation. Validation reports faces outside the built-in set. [OptiFine configuration reference](https://github.com/sp614x/optifine/blob/master/OptiFineDoc/doc/natural.properties)
 
 For Bedrock, use faces configured as isotropic in the resource pack. `bedrock/isotropic-v1` uses the four-way coordinate rotation shared by those faces at a position.
 

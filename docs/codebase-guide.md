@@ -19,7 +19,6 @@ src/
     texture/
       mod.rs                  Texture rule selection and check compilation
       faces.rs                Shared observation types and heading transforms
-      optifine/               Natural Textures masks and matching
       weighted/
         mod.rs                Vanilla, Sodium, and Bedrock mask compilation
         sampler.rs            Model index sampling
@@ -62,11 +61,9 @@ A `CompiledRotation` stores a signed 32-bit XYZ offset and a 16-bit acceptance m
 
 Vanilla-3 takes the high two bits of the 16-way sample for a four-entry model. Vanilla-1, Vanilla-2, Sodium-1, and Sodium-2 use the low two bits. Bedrock returns raw rotation IDs 0 through 3 and uses bits 0 through 3; `visible_four_way` maps embedded Bedrock IDs 2 and 3 to clockwise turns 270° and 180° so the editor-facing `turn` values stay in Java order. The GPU filter layout is four 32-bit words for the three offsets and the mask.
 
-OptiFine Natural Textures looks up the default setting for the block and world face. It hashes the position and world face side in X, Z, Y order, with Java signed shifts and wrapping integer arithmetic. Each world face has its own eight-state mask for the low three hash bits. Opposite texture turns on up and down faces account for which side of the block the screenshot viewer sees.
-
 ## Scheduling and rule composition
 
-`search::plan` maps a work index to a tile without allocating the entire sequence. A tile is repeated for each heading. `search::work` wraps either tiled traversal or a lifting plan as a work source, and `search::engine` drives both through the shared check evaluator. The CPU scheduler serializes match and progress callbacks. The GPU runner opens the adapter through the shared wgpu device code and uses `16 × 1 × 16` workgroups with up to 32 heights per invocation. It uploads one compact tagged filter stream per direction and evaluates weighted textures, OptiFine, offsets, and gradients in one pass. If its 262,144-result buffer fills, it retries the affected tile in smaller disjoint tiles.
+`search::plan` maps a work index to a tile without allocating the entire sequence. A tile is repeated for each heading. `search::work` wraps either tiled traversal or a lifting plan as a work source, and `search::engine` drives both through the shared check evaluator. The CPU scheduler serializes match and progress callbacks. The GPU runner opens the adapter through the shared wgpu device code and uses `16 × 1 × 16` workgroups with up to 32 heights per invocation. It uploads one compact tagged filter stream per direction and evaluates weighted textures, offsets, and gradients in one pass. If its 262,144-result buffer fills, it retries the affected tile in smaller disjoint tiles.
 
 `rules::offsets` owns the displacement seed, the acceptable codes per axis, and the lifting plan. The lifting plan prunes low-bit prefixes as it extends each 16-bit X/Z pair to 28 bits within the search bounds. For jobs that permit offset errors or exceed the lifting bounds, compiled offset checks evaluate candidate positions directly. [Standalone bit lifting reference](./fast_bit_lifting.rs)
 
