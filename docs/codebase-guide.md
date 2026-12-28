@@ -11,7 +11,9 @@ src/
   rules/
     gradient/
       mod.rs                  Observation compilation and boundary evaluator
-      overworld.rs            Java positional RNG setup and rolls
+      overworld.rs            Overworld xoroshiro positional RNG setup and rolls
+      nether.rs               Java legacy LCG positional RNG setup and rolls
+      bedrock.rs              Bedrock Edition seed-independent thickness model
     offsets/
       mod.rs                  Observation compilation and offset checks
       lifting.rs              Exact offset compilation and column traversal
@@ -67,7 +69,7 @@ Vanilla-3 takes the high two bits of the 16-way sample for a four-entry model. V
 
 `rules::offsets` owns the displacement seeds, the acceptable codes per axis, and the Java lifting plan. The lifting plan prunes low-bit prefixes as it extends each 16-bit X/Z pair to 28 bits within the search bounds. Bedrock offsets and Java jobs that permit errors or exceed the lifting bounds evaluate candidate positions directly. [Standalone bit lifting reference](./fast_bit_lifting.rs)
 
-`rules::gradient` validates the edition, rule ID, and observations, then compiles checks for one terrain boundary. Java uses a world-seeded positional RNG and per-height transition cutoffs on CPU and wgpu. Bedrock Edition generates seed-independent MT19937 thicknesses and caches recently used chunks on each CPU worker. Matching uses absolute world Y. With no error budget, the coordinator intersects `search.y_range` with the possible origin heights. [Minecraft Overworld rule data](https://mcasset.cloud/1.21.11/data/minecraft/worldgen/noise_settings/overworld.json)
+`rules::gradient` validates the edition, rule ID, and observations, then compiles checks for one terrain boundary. Java and Bedrock's deepslate transition use a world-seeded positional RNG (xoroshiro in the Overworld, with a Bedrock-specific salt for the transition; legacy 48-bit LCG in the Java Nether) and per-height transition cutoffs on CPU and wgpu. Bedrock Edition's bedrock-thickness rules generate seed-independent MT19937 thicknesses and cache recently used chunks on each CPU worker. Matching uses absolute world Y. With no error budget, the coordinator intersects `search.y_range` with the possible origin heights. [Minecraft Overworld rule data](https://mcasset.cloud/1.21.11/data/minecraft/worldgen/noise_settings/overworld.json)
 
 A new algorithm for an existing observation family can be implemented in that family's directory. Its compiler selects the algorithm and prepares checks. A new observation family also needs an entry in the input document and a dispatch arm in the shared evaluator. Rule-specific acceleration belongs alongside the rule's compiler and checks.
 

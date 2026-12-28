@@ -145,6 +145,13 @@ fn overworld_roll(rng_low: u64, rng_high: u64, x: i32, y: i32, z: i32) -> u32 {
     return u32(output >> 40u);
 }
 
+fn nether_roll(seed_state: u64, x: i32, y: i32, z: i32) -> u32 {
+    let coord = bitcast<u64>(coord_seed(x, y, z));
+    var state = (seed_state ^ coord) & JAVA_MASK;
+    state = (state * JAVA_MULTIPLIER + 11lu) & JAVA_MASK;
+    return u32(state >> 24u);
+}
+
 fn texture_variant(algorithm: u32, x: i32, y: i32, z: i32) -> u32 {
     // Keep this mapping synchronized with TextureAlgorithm's repr in Rust.
     if algorithm == 5u {
@@ -176,17 +183,33 @@ fn gradient_mismatch(filled: bool, x: i32, y: i32, z: i32) -> bool {
     if y < layer_start || y >= layer_end {
         return true;
     }
+    let flags = bitcast<u32>(boundary.values[15]);
+    let ceiling = (flags & 2u) != 0u;
     var roll_filled = true;
-    if y >= transition_end {
-        roll_filled = false;
-    } else if y > transition_start {
+    if y <= transition_start {
+        roll_filled = !ceiling;
+    } else if y >= transition_end {
+        roll_filled = ceiling;
+    } else {
         let cutoff_index = u32(y - transition_start - 1i);
         let cutoff = bitcast<u32>(boundary.values[4u + cutoff_index]);
-        let low = u64(bitcast<u32>(boundary.values[11]))
-            | (u64(bitcast<u32>(boundary.values[12])) << 32u);
-        let high = u64(bitcast<u32>(boundary.values[13]))
-            | (u64(bitcast<u32>(boundary.values[14])) << 32u);
-        roll_filled = overworld_roll(low, high, x, y, z) < cutoff;
+        var roll = 0u;
+        if (flags & 1u) != 0u {
+            let seed_state = u64(bitcast<u32>(boundary.values[11]))
+                | (u64(bitcast<u32>(boundary.values[12])) << 32u);
+            roll = nether_roll(seed_state, x, y, z);
+        } else {
+            let low = u64(bitcast<u32>(boundary.values[11]))
+                | (u64(bitcast<u32>(boundary.values[12])) << 32u);
+            let high = u64(bitcast<u32>(boundary.values[13]))
+                | (u64(bitcast<u32>(boundary.values[14])) << 32u);
+            roll = overworld_roll(low, high, x, y, z);
+        }
+        if ceiling {
+            roll_filled = roll >= cutoff;
+        } else {
+            roll_filled = roll < cutoff;
+        }
     }
     return roll_filled != filled;
 }

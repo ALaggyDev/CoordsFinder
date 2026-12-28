@@ -12,7 +12,7 @@ TOML and JSON use the same field names. Start with the runnable [TOML example](.
 | `game.texture_rule` | Required when `faces` is present and nonempty. |
 | `game.offset_rule` | Required when `offsets` is present and nonempty. |
 | `game.gradient_rule` | Required when `gradients` is present and nonempty. |
-| `game.world_seed` | Signed 64-bit world seed required by Java Overworld gradient rules. |
+| `game.world_seed` | Signed 64-bit world seed required by Java gradient rules and Bedrock's deepslate transition. |
 | `search.x_range`, `y_range`, `z_range` | Two integers `[start, end]`. The end is exclusive. `y_range` may also be a single integer `y`, equivalent to `[y, y + 1]`. An offset-only search may omit `y_range` and reports Y as `?`. |
 | `search.headings` | Unique headings from `0`, `90`, `180`, `270`. Defaults to `[0]`. |
 | `search.max_errors` | Maximum number of mismatching block positions, across all observation types. Defaults to `0`. |
@@ -58,13 +58,18 @@ Choose the boundary visible in the screenshot once in `game.gradient_rule`. Each
 | --- | --- | --- | --- |
 | `java/bedrock-floor-v3` | `minecraft:bedrock` and `minecraft:deepslate` | Y = −63 through −60 | CPU, wgpu |
 | `java/deepslate-transition-v3` | `minecraft:deepslate` and `minecraft:stone` | Y = 1 through 7 | CPU, wgpu |
+| `java/nether-floor-v1` | `minecraft:bedrock` and `minecraft:netherrack` | Y = 1 through 4 | CPU, wgpu |
+| `java/nether-ceiling-v1` | `minecraft:bedrock` and `minecraft:netherrack` | Y = 123 through 126 | CPU, wgpu |
 | `bedrock/overworld-floor-v1` | Bedrock presence or absence | Y = −62 through −60 | CPU |
+| `bedrock/deepslate-transition-v1` | `minecraft:deepslate` and `minecraft:stone` | Y = 1 through 7 | CPU, wgpu |
 | `bedrock/nether-floor-v1` | Bedrock presence or absence | Y = 2 through 4 | CPU |
 | `bedrock/nether-ceiling-v1` | Bedrock presence or absence | Y = 123 through 126 | CPU |
 
-For Java's bedrock floor, a deepslate observation means deepslate is visible where the bedrock rule leaves a gap. At the deepslate transition, it means the transition generated deepslate in place of stone. Both Java rules use `game.world_seed` and assume solid base terrain. Caves, ores, structures, retrogen, and other surface overrides lie outside this model. [Minecraft Overworld surface rules](https://mcasset.cloud/1.21.11/data/minecraft/worldgen/noise_settings/overworld.json)
+For Java's Overworld bedrock floor, a deepslate observation means deepslate is visible where the bedrock rule leaves a gap. At either deepslate transition, it means the transition generated deepslate in place of stone. Overworld Java rules use the xoroshiro positional random source. The Nether floor has solid bedrock at Y = 0 and netherrack above Y = 4; the Nether ceiling has solid bedrock at Y = 127 and netherrack below Y = 123. Nether Java rules use `game.world_seed` with the legacy Java 48-bit LCG positional random source, with the string hashes `minecraft:bedrock_floor` and `minecraft:bedrock_roof`. All Java rules assume solid base terrain. Caves, ores, structures, retrogen, and other surface overrides lie outside this model. [Minecraft Overworld surface rules](https://mcasset.cloud/1.21.11/data/minecraft/worldgen/noise_settings/overworld.json)
 
-Bedrock Edition rules accept `minecraft:bedrock` as a filled observation. Any other namespaced block ID means bedrock is absent at that position. Observations must fall within the selected five-layer band, including its solid layers. The Overworld band starts at Y = −64, the Nether floor starts at Y = 0, and the Nether ceiling starts at Y = 127 and extends downward. Ordinary Overworld generation has no bedrock ceiling.
+Bedrock's `bedrock/deepslate-transition-v1` uses `game.world_seed` and the same xoroshiro positional random source as the Overworld Java rules, seeded with the string `minecraft:depth_based_layer` instead of `minecraft:deepslate`. It models the multinoise Overworld's solid base terrain: deepslate is generated at Y ≤ 0 and stone at Y ≥ 8, with randomized transition heights at Y = 1 through 7. Caves, aquifers, ores, structures, retrogen, chunk blending, and stone variants such as andesite, diorite, and granite lie outside this model.
+
+Bedrock Edition bedrock-thickness rules accept `minecraft:bedrock` as a filled observation. Any other namespaced block ID means bedrock is absent at that position. Observations must fall within the selected five-layer band, including its solid layers. The Overworld band starts at Y = −64, the Nether floor starts at Y = 0, and the Nether ceiling starts at Y = 127 and extends downward. Ordinary Overworld generation has no bedrock ceiling.
 
 Bedrock Edition initializes MT19937 independently for each chunk. The seed is the sum of the signed chunk X and Z multiplied by their respective constants, reduced modulo 2³². The column index is `i = 16 * (x & 15) + (z & 15)`, using arithmetic right shift by four to obtain each chunk coordinate from its block coordinate. Let `draw[i]` be the zero-indexed tempered 32-bit output.
 
@@ -74,7 +79,7 @@ Bedrock Edition initializes MT19937 independently for each chunk. The seed is th
 | Nether floor | 341873128712 | 132897987541 | `2 + (draw[i] & 3)` |
 | Nether ceiling | 341873128712 | 132897987541 | `1 + draw[256 + i] % 5` |
 
-The Nether ceiling uses the same stream after all 256 floor draws. Bedrock Edition's rules need no world seed. Chunk-aligned translations that preserve the 32-bit chunk seed reproduce the whole pattern, even across chunk boundaries. For example, a shift of `(1_039_952, 21_376)` blocks preserves the Overworld floor, and `(444_704, -771_328)` preserves both Nether boundaries. This makes bedrock useful within a bounded region or alongside other observations. The model uses integer block coordinates from placement. A game read path that rounds positions to floats can sample adjacent columns beyond ±2²⁴. [Independent Overworld analysis](https://github.com/TrentFeldman/RokkDoxx#how-it-works)
+The Nether ceiling uses the same stream after all 256 floor draws. These Bedrock Edition thickness rules need no world seed. Chunk-aligned translations that preserve the 32-bit chunk seed reproduce the whole pattern, even across chunk boundaries. For example, a shift of `(1_039_952, 21_376)` blocks preserves the Overworld floor, and `(444_704, -771_328)` preserves both Nether boundaries. This makes bedrock useful within a bounded region or alongside other observations. The model uses integer block coordinates from placement. A game read path that rounds positions to floats can sample adjacent columns beyond ±2²⁴. [Independent Overworld analysis](https://github.com/TrentFeldman/RokkDoxx#how-it-works)
 
 The Windows 26.71 executable (package 1.26.7101.0) was decompiled at image base `0x140000000`. The vanilla offset sampler is at `0x144cc55b0`. The Overworld and Nether chunk entry points are at `0x147f60ec0` and `0x147f3af90`, respectively, and call the floor writer at `0x144f58a30`. The Nether then calls the roof writer at `0x144f58bb0`. The bounded MT19937 draw at `0x140bc4240` takes the unsigned remainder of one tempered output. The terrain formulas matched 406,272 Overworld columns across five saves and 14,080 columns per Nether boundary in one save.
 

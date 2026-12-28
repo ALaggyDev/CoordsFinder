@@ -19,6 +19,8 @@ const KIND_OFFSET: u32 = 1;
 const KIND_GRADIENT: u32 = 2;
 const GROUP_END: u32 = 1 << 28;
 const BEDROCK_OFFSET: u32 = 1 << 29;
+const JAVA_LEGACY_GRADIENT: i32 = 1;
+const CEILING_GRADIENT: i32 = 1 << 1;
 
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
@@ -102,7 +104,7 @@ impl GpuProgram {
         if let Some(evaluator) = compiled.gradient() {
             let evaluator = evaluator
                 .java()
-                .ok_or("Bedrock Edition bedrock gradients use the CPU backend")?;
+                .ok_or("Bedrock Edition floor and ceiling rules use the CPU backend")?;
             let layer = evaluator.layer();
             let transition = evaluator.transition();
             boundary.values[0] = layer.start;
@@ -112,11 +114,22 @@ impl GpuProgram {
             for (index, cutoff) in evaluator.cutoffs().iter().enumerate().take(7) {
                 boundary.values[4 + index] = *cutoff as i32;
             }
-            let [low, high] = evaluator.rng_state();
-            boundary.values[11] = (low as u32) as i32;
-            boundary.values[12] = (low >> 32) as u32 as i32;
-            boundary.values[13] = (high as u32) as i32;
-            boundary.values[14] = (high >> 32) as u32 as i32;
+            if evaluator.ceiling() {
+                boundary.values[15] |= CEILING_GRADIENT;
+            }
+            match evaluator.rng() {
+                gradient::JavaRng::Xoroshiro([low, high]) => {
+                    boundary.values[11] = (low as u32) as i32;
+                    boundary.values[12] = (low >> 32) as u32 as i32;
+                    boundary.values[13] = (high as u32) as i32;
+                    boundary.values[14] = (high >> 32) as u32 as i32;
+                }
+                gradient::JavaRng::Legacy(state) => {
+                    boundary.values[11] = (state as u32) as i32;
+                    boundary.values[12] = (state >> 32) as u32 as i32;
+                    boundary.values[15] |= JAVA_LEGACY_GRADIENT;
+                }
+            }
         }
         Ok(Self {
             mode: if weighted_only {
@@ -654,6 +667,53 @@ headings = [0, 90, 180, 270]
 pos = [0, 0, 0]
 block = "minecraft:short_grass"
 codes = { x = 7, y = 13, z = 11 }
+"#,
+        );
+    }
+
+    #[test]
+    fn gpu_matches_cpu_for_java_nether_gradients_when_available() {
+        for (rule, y) in [("java/nether-floor-v1", 0), ("java/nether-ceiling-v1", 123)] {
+            assert_gpu_matches_cpu(&format!(
+                r#"
+schema = 2
+[game]
+edition = "java"
+game_version = "1.21.11"
+gradient_rule = "{rule}"
+world_seed = 12345
+[search]
+x_range = [0, 8]
+y_range = [{y}, {}]
+z_range = [0, 8]
+headings = [0, 90]
+[[gradients]]
+pos = [0, 0, 0]
+block = "minecraft:bedrock"
+"#,
+                y + 5
+            ));
+        }
+    }
+
+    #[test]
+    fn gpu_matches_cpu_for_bedrock_deepslate_transition_when_available() {
+        assert_gpu_matches_cpu(
+            r#"
+schema = 2
+[game]
+edition = "bedrock"
+game_version = "1.21.10.21"
+gradient_rule = "bedrock/deepslate-transition-v1"
+world_seed = 0
+[search]
+x_range = [0, 8]
+y_range = [0, 8]
+z_range = [0, 8]
+headings = [0, 90]
+[[gradients]]
+pos = [0, 0, 0]
+block = "minecraft:deepslate"
 "#,
         );
     }

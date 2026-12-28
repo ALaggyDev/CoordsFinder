@@ -9,18 +9,25 @@ use crate::config::{Edition, SearchSettings};
 use crate::types::Int3;
 
 mod bedrock;
+mod nether;
 mod overworld;
 
-const BEDROCK_FLOOR: &str = "java/bedrock-floor-v3";
-const DEEPSLATE_TRANSITION: &str = "java/deepslate-transition-v3";
+const JAVA_BEDROCK_FLOOR: &str = "java/bedrock-floor-v3";
+const JAVA_DEEPSLATE_TRANSITION: &str = "java/deepslate-transition-v3";
+const JAVA_NETHER_FLOOR: &str = "java/nether-floor-v1";
+const JAVA_NETHER_CEILING: &str = "java/nether-ceiling-v1";
 const BEDROCK_OVERWORLD_FLOOR: &str = "bedrock/overworld-floor-v1";
+const BEDROCK_DEEPSLATE_TRANSITION: &str = "bedrock/deepslate-transition-v1";
 const BEDROCK_NETHER_FLOOR: &str = "bedrock/nether-floor-v1";
 const BEDROCK_NETHER_CEILING: &str = "bedrock/nether-ceiling-v1";
 
-pub(crate) const RULE_IDS: [&str; 5] = [
-    BEDROCK_FLOOR,
-    DEEPSLATE_TRANSITION,
+pub(crate) const RULE_IDS: [&str; 8] = [
+    JAVA_BEDROCK_FLOOR,
+    JAVA_DEEPSLATE_TRANSITION,
+    JAVA_NETHER_FLOOR,
+    JAVA_NETHER_CEILING,
     BEDROCK_OVERWORLD_FLOOR,
+    BEDROCK_DEEPSLATE_TRANSITION,
     BEDROCK_NETHER_FLOOR,
     BEDROCK_NETHER_CEILING,
 ];
@@ -40,12 +47,19 @@ pub(crate) struct Check {
 pub(crate) struct Evaluator(Generator);
 
 enum Generator {
+    // Positional RNG shared by Java gradients and Bedrock's deepslate transition.
     Java(JavaGradient),
     Bedrock(bedrock::Surface),
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum JavaRng {
+    Xoroshiro([u64; 2]),
+    Legacy(u64),
+}
+
 pub(crate) struct JavaGradient {
-    rng_state: [u64; 2],
+    rng: JavaRng,
     boundary: Boundary,
 }
 
@@ -59,10 +73,11 @@ struct Boundary {
     layer: Range<i32>,
     transition: Range<i32>,
     cutoffs: Vec<u32>,
+    ceiling: bool,
 }
 
 impl Boundary {
-    fn new(layer: Range<i32>, transition: Range<i32>) -> Self {
+    fn new(layer: Range<i32>, transition: Range<i32>, ceiling: bool) -> Self {
         let cutoffs = (transition.start + 1..transition.end)
             .map(|y| cutoff(&transition, y))
             .collect();
@@ -70,30 +85,37 @@ impl Boundary {
             layer,
             transition,
             cutoffs,
+            ceiling,
         }
     }
 
     /// Absolute world heights where a material can occur.
     fn material_heights(&self, filled: bool) -> Range<i32> {
-        if filled {
-            self.layer.start..self.layer.end.min(self.transition.end)
-        } else {
-            self.layer.start.max(self.transition.start + 1)..self.layer.end
+        match (self.ceiling, filled) {
+            (false, true) => self.layer.start..self.layer.end.min(self.transition.end),
+            (false, false) => self.layer.start.max(self.transition.start + 1)..self.layer.end,
+            (true, true) => self.layer.start.max(self.transition.start + 1)..self.layer.end,
+            (true, false) => self.layer.start..self.layer.end.min(self.transition.end),
         }
     }
 
-    fn matches(&self, state: [u64; 2], position: Int3, filled: bool) -> bool {
+    fn matches(&self, position: Int3, filled: bool, roll: impl FnOnce(Int3) -> u32) -> bool {
         let y = position.y;
         if !self.layer.contains(&y) {
             return false;
         }
         let roll_filled = if y <= self.transition.start {
-            true
+            !self.ceiling
         } else if y >= self.transition.end {
-            false
+            self.ceiling
         } else {
             let index = (y - self.transition.start - 1) as usize;
-            overworld::roll(state, position) < self.cutoffs[index]
+            let value = roll(position);
+            if self.ceiling {
+                value >= self.cutoffs[index]
+            } else {
+                value < self.cutoffs[index]
+            }
         };
         roll_filled == filled
     }
@@ -109,11 +131,19 @@ pub(crate) fn compile(
     if let Some(id) = rule.filter(|id| {
         !matches!(
             (edition, *id),
-            (Edition::Java, BEDROCK_FLOOR | DEEPSLATE_TRANSITION)
-                | (
-                    Edition::Bedrock,
-                    BEDROCK_OVERWORLD_FLOOR | BEDROCK_NETHER_FLOOR | BEDROCK_NETHER_CEILING
-                )
+            (
+                Edition::Java,
+                JAVA_BEDROCK_FLOOR
+                    | JAVA_DEEPSLATE_TRANSITION
+                    | JAVA_NETHER_FLOOR
+                    | JAVA_NETHER_CEILING
+            ) | (
+                Edition::Bedrock,
+                BEDROCK_OVERWORLD_FLOOR
+                    | BEDROCK_DEEPSLATE_TRANSITION
+                    | BEDROCK_NETHER_FLOOR
+                    | BEDROCK_NETHER_CEILING
+            )
         )
     }) {
         return Err(format!(
@@ -126,32 +156,54 @@ pub(crate) fn compile(
     let boundary = rule.ok_or("game.gradient_rule is required for gradient observations")?;
 
     let (generator, filled_block, gap_block) = match boundary {
-        BEDROCK_FLOOR | DEEPSLATE_TRANSITION => {
-            let seed = seed.ok_or("game.world_seed is required for Java Overworld gradients")?;
-            let (filled, gap, salt, layer, transition) = if boundary == BEDROCK_FLOOR {
-                (
-                    "minecraft:bedrock",
-                    "minecraft:deepslate",
-                    overworld::BEDROCK_SALT,
-                    -64..1,
-                    -64..-59,
-                )
+        JAVA_BEDROCK_FLOOR => {
+            let seed = seed.ok_or("game.world_seed is required for Java gradients")?;
+            (
+                Generator::Java(JavaGradient {
+                    rng: JavaRng::Xoroshiro(overworld::state(seed, overworld::BEDROCK_SALT)),
+                    boundary: Boundary::new(-64..1, -64..-59, false),
+                }),
+                "minecraft:bedrock",
+                Some("minecraft:deepslate"),
+            )
+        }
+        JAVA_DEEPSLATE_TRANSITION | BEDROCK_DEEPSLATE_TRANSITION => {
+            let seed = match boundary {
+                JAVA_DEEPSLATE_TRANSITION => {
+                    seed.ok_or("game.world_seed is required for Java gradients")?
+                }
+                _ => seed.ok_or_else(|| {
+                    format!("game.world_seed is required for gradient rule '{boundary}'")
+                })?,
+            };
+            let salt = if boundary == JAVA_DEEPSLATE_TRANSITION {
+                overworld::DEEPSLATE_SALT
             } else {
-                (
-                    "minecraft:deepslate",
-                    "minecraft:stone",
-                    overworld::DEEPSLATE_SALT,
-                    -59..320,
-                    0..8,
-                )
+                overworld::BEDROCK_DEEPSLATE_SALT
             };
             (
                 Generator::Java(JavaGradient {
-                    rng_state: overworld::state(seed, salt),
-                    boundary: Boundary::new(layer, transition),
+                    rng: JavaRng::Xoroshiro(overworld::state(seed, salt)),
+                    boundary: Boundary::new(-59..320, 0..8, false),
                 }),
-                filled,
-                Some(gap),
+                "minecraft:deepslate",
+                Some("minecraft:stone"),
+            )
+        }
+        JAVA_NETHER_FLOOR | JAVA_NETHER_CEILING => {
+            let seed = seed.ok_or("game.world_seed is required for Java gradients")?;
+            let (hash, layer, transition, ceiling) = if boundary == JAVA_NETHER_FLOOR {
+                (nether::BEDROCK_FLOOR, 0..5, 0..5, false)
+            } else {
+                (nether::BEDROCK_ROOF, 123..128, 122..127, true)
+            };
+            (
+                Generator::Java(JavaGradient {
+                    rng: JavaRng::Legacy(nether::state(seed, hash)),
+                    boundary: Boundary::new(layer, transition, ceiling),
+                }),
+                "minecraft:bedrock",
+                Some("minecraft:netherrack"),
             )
         }
         BEDROCK_OVERWORLD_FLOOR | BEDROCK_NETHER_FLOOR | BEDROCK_NETHER_CEILING => {
@@ -229,9 +281,13 @@ impl Evaluator {
 
     pub(crate) fn matches(&self, position: Int3, check: &Check) -> bool {
         match &self.0 {
-            Generator::Java(java) => java
-                .boundary
-                .matches(java.rng_state, position, check.filled),
+            Generator::Java(java) => {
+                java.boundary
+                    .matches(position, check.filled, |pos| match java.rng {
+                        JavaRng::Xoroshiro(state) => overworld::roll(state, pos),
+                        JavaRng::Legacy(state) => nether::roll(state, pos),
+                    })
+            }
             Generator::Bedrock(surface) => surface.matches(position, check.filled),
         }
     }
@@ -245,8 +301,12 @@ impl Evaluator {
 }
 
 impl JavaGradient {
-    pub(crate) fn rng_state(&self) -> [u64; 2] {
-        self.rng_state
+    pub(crate) fn rng(&self) -> JavaRng {
+        self.rng
+    }
+
+    pub(crate) fn ceiling(&self) -> bool {
+        self.boundary.ceiling
     }
 
     pub(crate) fn layer(&self) -> Range<i32> {

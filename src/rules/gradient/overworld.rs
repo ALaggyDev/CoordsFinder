@@ -1,4 +1,7 @@
-//! Positional random rolls for Java Overworld gradients.
+//! Positional random rolls for Overworld gradients.
+//!
+//! Java's Overworld gradients and Bedrock's depth-based deepslate transition
+//! use the same xoroshiro positional RNG, differing only in their string salt.
 
 use crate::rules::random::{coord_seed, stafford_mix13};
 use crate::types::Int3;
@@ -9,6 +12,8 @@ const SILVER_RATIO: u64 = 0x6a09e667f3bcc909;
 // Big-endian MD5 words for minecraft:bedrock_floor and minecraft:deepslate.
 pub(super) const BEDROCK_SALT: [u64; 2] = [0xbbf7928b7bf1d285, 0xc4dc7cf90e1b3b94];
 pub(super) const DEEPSLATE_SALT: [u64; 2] = [0x907ddbc8bae95dcf, 0xcfada31a09f26a63];
+// Bedrock names its depth-based layer "minecraft:depth_based_layer".
+pub(super) const BEDROCK_DEEPSLATE_SALT: [u64; 2] = [0xf7ab2eecfc5e218c, 0xb2d3e1ba8e823528];
 
 pub(super) fn state(world_seed: i64, salt: [u64; 2]) -> [u64; 2] {
     let low = world_seed as u64 ^ SILVER_RATIO;
