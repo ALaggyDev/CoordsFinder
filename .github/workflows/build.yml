@@ -3,13 +3,24 @@ name: build
 on:
   push:
   pull_request:
+  workflow_dispatch:
+    inputs:
+      os:
+        description: OS to build
+        type: choice
+        default: all
+        options:
+          - all
+          - ubuntu-24.04
+          - windows-2022
+          - macos-14
 
 jobs:
   rust:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2022, macos-14]
+        os: ${{ fromJSON(github.event_name != 'workflow_dispatch' && '["ubuntu-24.04"]' || inputs.os == 'all' && '["ubuntu-24.04","windows-2022","macos-14"]' || format('["{0}"]', inputs.os)) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
@@ -30,3 +41,17 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets
       - name: Test
         run: cargo test --locked --workspace --all-targets
+      - name: Build
+        if: github.event_name == 'workflow_dispatch'
+        run: cargo build --release --locked --workspace
+      - name: Upload binaries
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v7
+        with:
+          name: coordsfinder-${{ matrix.os }}
+          path: |
+            target/release/coordsfinder
+            target/release/coordsfinder.exe
+            target/release/coordsfinder-gui
+            target/release/coordsfinder-gui.exe
+          if-no-files-found: error
