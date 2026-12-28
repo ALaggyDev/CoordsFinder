@@ -305,6 +305,7 @@ pub(crate) fn prepare_filters(
 
 #[cfg(test)]
 mod tests {
+    use super::super::Compiled;
     use super::super::models::NETHERRACK_FACE_ROTATIONS;
     use super::*;
     use crate::rules::texture::get_texture;
@@ -403,7 +404,11 @@ mod tests {
         let prepared = prepare_filters(&observations, TextureAlgorithm::Vanilla3, &[0], 1).unwrap();
         assert_eq!(prepared.directions[0].forced_errors, 1);
         assert_eq!(prepared.directions[0].constraints.len(), 1);
-        assert!(prepared.warning().is_some());
+        assert!(
+            Compiled::from_prepared(prepared, TextureAlgorithm::Vanilla3, &[0])
+                .warning(&[0])
+                .is_some()
+        );
         assert!(prepare_filters(&observations, TextureAlgorithm::Vanilla3, &[0], 0).is_err());
     }
 
@@ -417,7 +422,11 @@ mod tests {
             prepare_filters(&observations, TextureAlgorithm::Vanilla1, &[0, 90], 0).unwrap();
         assert_eq!(prepared.directions[0].forced_errors, 0);
         assert_eq!(prepared.directions[1].forced_errors, 1);
-        assert!(prepared.warning().is_some());
+        assert!(
+            Compiled::from_prepared(prepared, TextureAlgorithm::Vanilla1, &[0, 90])
+                .warning(&[0, 90])
+                .is_some()
+        );
     }
 
     #[test]

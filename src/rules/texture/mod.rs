@@ -37,60 +37,20 @@ pub(crate) fn compile(
     weighted::compile(observations, headings, algorithm).map(Some)
 }
 
-/// Compiles numeric legacy texture rows into the shared check representation.
-pub(crate) fn compile_legacy(
-    config: &LegacyConfig,
-) -> Result<(Vec<Vec<(Int3, Check)>>, Option<String>), String> {
+/// Compiles numeric legacy texture rows into the shared weighted representation.
+pub(crate) fn compile_legacy(config: &LegacyConfig) -> Result<Option<weighted::Compiled>, String> {
+    if config.filter.is_empty() {
+        return Ok(None);
+    }
     let prepared = weighted::legacy::prepare_filters(
         &config.filter,
         config.algorithm,
         &config.directions,
         config.error_tolerance,
     )?;
-    let warning = prepared.warning();
-    let weighted::constraints::PreparedFilters {
-        directions,
-        conflicts_by_direction,
-    } = prepared;
-    let algorithm = config.algorithm;
-    let checks = directions
-        .into_iter()
-        .enumerate()
-        .map(|(index, direction)| {
-            let heading = config.directions[index];
-            let mut tests: Vec<(Int3, Check)> = direction
-                .constraints
-                .into_iter()
-                .map(|constraint| {
-                    (
-                        Int3 {
-                            x: constraint.x,
-                            y: constraint.y,
-                            z: constraint.z,
-                        },
-                        Check {
-                            algorithm,
-                            accepted: constraint.accepted_indices,
-                        },
-                    )
-                })
-                .collect();
-            if let Some((_, conflicts)) = conflicts_by_direction
-                .iter()
-                .find(|(direction, _)| *direction == heading)
-            {
-                tests.extend(conflicts.iter().map(|&pos| {
-                    (
-                        pos,
-                        Check {
-                            algorithm,
-                            accepted: 0,
-                        },
-                    )
-                }));
-            }
-            tests
-        })
-        .collect();
-    Ok((checks, warning))
+    Ok(Some(weighted::Compiled::from_prepared(
+        prepared,
+        config.algorithm,
+        &config.directions,
+    )))
 }

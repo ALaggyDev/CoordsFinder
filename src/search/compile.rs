@@ -54,27 +54,18 @@ impl Search {
             gradient_observations: 0,
             resolves_height,
         };
-        let (tests, warning) = if resolves_height {
-            let (checks, warning) = texture::compile_legacy(&config)?;
-            let tests = checks
-                .into_iter()
-                .map(|checks| {
-                    checks
-                        .into_iter()
-                        .map(|(pos, check)| (pos, Check::Texture(check)))
-                        .collect()
-                })
-                .collect();
-            (tests, warning)
-        } else {
-            (vec![Vec::new(); settings.headings.len()], None)
-        };
+        let textures = texture::compile_legacy(&config)?;
+        let warning = textures
+            .as_ref()
+            .and_then(|compiled| compiled.warning(&settings.headings));
+        let texture_checks = textures.map(|compiled| compiled.into_checks());
         let lifting = if config.offsets.is_empty() {
             None
         } else {
             Some(LiftingPlan::new(&settings, &config.offsets)?)
         };
-        let mut tests: Vec<Vec<(Int3, Check)>> = tests;
+        let mut tests =
+            Self::build_tests(settings.headings.len(), texture_checks, Vec::new(), None);
         if !config.offsets.is_empty() {
             let raw = config
                 .offsets

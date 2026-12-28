@@ -25,16 +25,10 @@ struct GpuFilter {
     values: [i32; 4],
 }
 
-#[derive(Clone, Copy, Pod, Zeroable)]
+#[derive(Clone, Copy, Default, Pod, Zeroable)]
 #[repr(C)]
 struct GpuBoundary {
     values: [i32; 16],
-}
-
-impl Default for GpuBoundary {
-    fn default() -> Self {
-        Self { values: [0; 16] }
-    }
 }
 
 #[derive(Clone, Copy, Pod, Zeroable)]
