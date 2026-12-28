@@ -48,7 +48,7 @@ coordsfinder rules                         # list supported schema v2 rule IDs
 coordsfinder interactive                   # open the launcher
 ```
 
-Running `coordsfinder` with no arguments opens the launcher as well. From there you can start a search, inspect a config, browse the rules, or exit. When starting a search, pick the config path, choose a backend, and optionally give a file to append matches to; leaving the output path blank prints matches to the terminal only. After a scan finishes, press any key to close the launcher.
+Running `coordsfinder` with no arguments opens the launcher as well. From there you can start a search, inspect a config, browse the rules, or exit. When starting a search, pick the config path, choose a backend, and optionally give a file to append matches to; leaving the output path blank prints matches to the terminal only. After an action finishes or fails, press any key to close the launcher. Choosing Exit, pressing Esc, or pressing Ctrl+C closes it immediately.
 
 To read a config from stdin, pass `-` as the path. In a terminal you can paste the config and then type `EOF` on its own line and press Enter; piped input reads until the end of the stream.
 

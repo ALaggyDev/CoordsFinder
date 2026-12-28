@@ -52,25 +52,44 @@ pub(super) fn is_available() -> bool {
 }
 
 /// Starts the launcher and handles escape and interrupt as normal exits.
-pub(super) fn run(terminal: Terminal) -> Result<ExitCode, String> {
+///
+/// Sets `pause` when the caller should wait for a key before closing. Explicit
+/// exits and interrupts skip the pause.
+pub(super) fn run(terminal: Terminal, pause: &mut bool) -> Result<ExitCode, String> {
     if !is_available() {
         return Err(
             "the interactive launcher needs a terminal. Use 'scan' or 'inspect' for piped input."
                 .to_owned(),
         );
     }
+    *pause = true;
     match launch(terminal) {
-        Ok(code) => Ok(code),
+        Ok(Some(code)) => {
+            *pause = code != ExitCode::from(130);
+            Ok(code)
+        }
+        Ok(None) => {
+            *pause = false;
+            Ok(ExitCode::SUCCESS)
+        }
         Err(error) => match error.downcast_ref::<InquireError>() {
-            Some(InquireError::OperationCanceled) => Ok(ExitCode::SUCCESS),
-            Some(InquireError::OperationInterrupted) => Ok(ExitCode::from(130)),
+            Some(InquireError::OperationCanceled) => {
+                *pause = false;
+                Ok(ExitCode::SUCCESS)
+            }
+            Some(InquireError::OperationInterrupted) => {
+                *pause = false;
+                Ok(ExitCode::from(130))
+            }
             _ => Err(error.to_string()),
         },
     }
 }
 
 /// Guides the user through a single action and returns to the shell afterward.
-fn launch(terminal: Terminal) -> Result<ExitCode, Box<dyn Error>> {
+///
+/// Returns `None` when the user chooses Exit from the main menu.
+fn launch(terminal: Terminal) -> Result<Option<ExitCode>, Box<dyn Error>> {
     let theme = if terminal.stderr_has_color() {
         RenderConfig::default_colored()
     } else {
@@ -87,14 +106,14 @@ fn launch(terminal: Terminal) -> Result<ExitCode, Box<dyn Error>> {
     .prompt()?;
 
     match action {
-        Action::Scan => return guided_scan(theme, terminal),
+        Action::Scan => return Ok(Some(guided_scan(theme, terminal)?)),
         Action::Inspect => {
             report::inspect(&prompt_search(theme, terminal)?, Backend::Auto, terminal)?
         }
         Action::Rules => report::rules(terminal)?,
-        Action::Exit => {}
+        Action::Exit => return Ok(None),
     }
-    Ok(ExitCode::SUCCESS)
+    Ok(Some(ExitCode::SUCCESS))
 }
 
 /// Prompts for a config until it loads or the user leaves the wizard.
@@ -118,7 +137,7 @@ fn prompt_search(theme: RenderConfig<'_>, terminal: Terminal) -> Result<Search, 
     }
 }
 
-/// Previews the search, collects scan settings, and waits after the scan ends.
+/// Previews the search and collects scan settings.
 fn guided_scan(theme: RenderConfig<'_>, terminal: Terminal) -> Result<ExitCode, Box<dyn Error>> {
     let search = prompt_search(theme, terminal)?;
     report::search(&mut terminal.stderr(), &search)?;
@@ -141,13 +160,11 @@ fn guided_scan(theme: RenderConfig<'_>, terminal: Terminal) -> Result<ExitCode, 
         output: (!output.as_os_str().is_empty()).then(|| output.to_owned()),
         ..ScanOptions::default()
     };
-    let code = scan::run(&search, &options, terminal)?;
-    wait_for_key(terminal)?;
-    Ok(code)
+    Ok(scan::run(&search, &options, terminal)?)
 }
 
 /// Reads a key without echo or requiring Enter, then restores terminal input.
-fn wait_for_key(terminal: Terminal) -> io::Result<()> {
+pub(super) fn wait_for_key(terminal: Terminal) -> io::Result<()> {
     writeln!(terminal.stderr(), "\nPress any key to close…")?;
     console::enable_raw_mode()?;
     let key_result = loop {

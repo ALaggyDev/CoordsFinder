@@ -218,7 +218,9 @@ fn read_terminal_config(mut input: impl BufRead) -> io::Result<String> {
 }
 
 /// Runs a positional scan, a subcommand, or the interactive launcher.
-fn run(options: Options, terminal: Terminal) -> Result<ExitCode, String> {
+///
+/// Sets `pause` when the interactive launcher takes over the terminal.
+fn run(options: Options, terminal: Terminal, pause: &mut bool) -> Result<ExitCode, String> {
     let has_scan_args = options.scan != ScanOptions::default();
     if options.command.is_some() && (options.config.is_some() || has_scan_args) {
         return Err("pass command-specific options after the subcommand".to_owned());
@@ -234,9 +236,9 @@ fn run(options: Options, terminal: Terminal) -> Result<ExitCode, String> {
             report::rules(terminal).map_err(report::output_error)?;
             return Ok(ExitCode::SUCCESS);
         }
-        Some(Command::Interactive) => return wizard::run(terminal),
+        Some(Command::Interactive) => return wizard::run(terminal, pause),
         None if options.config.is_none() && !has_scan_args && wizard::is_available() => {
-            return wizard::run(terminal);
+            return wizard::run(terminal, pause);
         }
         None => (options.config, options.scan),
     };
@@ -258,13 +260,21 @@ fn run(options: Options, terminal: Terminal) -> Result<ExitCode, String> {
 pub(crate) fn main() -> ExitCode {
     let options = Options::parse();
     let terminal = Terminal::new(options.color);
-    match run(options, terminal) {
+    let mut pause = false;
+    let code = match run(options, terminal, &mut pause) {
         Ok(code) => code,
         Err(error) => {
             let _ = writeln!(terminal.stderr(), "{ERROR}Error{ERROR:#}  {error}");
             ExitCode::FAILURE
         }
+    };
+    if pause {
+        if let Err(error) = wizard::wait_for_key(terminal) {
+            let _ = writeln!(terminal.stderr(), "{ERROR}Error{ERROR:#}  {error}");
+            return ExitCode::FAILURE;
+        }
     }
+    code
 }
 
 #[cfg(test)]
