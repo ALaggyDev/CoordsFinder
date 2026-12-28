@@ -56,12 +56,9 @@ impl Rule {
         ("java/vanilla-v1", Self::Model(TextureAlgorithm::Vanilla1)),
         ("java/vanilla-v2", Self::Model(TextureAlgorithm::Vanilla2)),
         ("java/vanilla-v3", Self::Model(TextureAlgorithm::Vanilla3)),
-        ("sodium/weighted-v1", Self::Model(TextureAlgorithm::Sodium1)),
-        ("sodium/weighted-v2", Self::Model(TextureAlgorithm::Sodium2)),
-        (
-            "bedrock/isotropic-v1",
-            Self::Model(TextureAlgorithm::Bedrock),
-        ),
+        ("java/sodium-v1", Self::Model(TextureAlgorithm::Sodium1)),
+        ("java/sodium-v2", Self::Model(TextureAlgorithm::Sodium2)),
+        ("bedrock/vanilla-v1", Self::Model(TextureAlgorithm::Bedrock)),
     ];
 
     pub(super) fn parse(

@@ -1,7 +1,4 @@
-# Bedrock sample: bedrock-edition-generation-1.jpeg; reference (-41, -60, -100), world-aligned.
-# Cleared air gaps are modeled as deepslate; their original material was not verified.
-# Omitted (-39, -62, -100): observed deepslate redstone ore.
-# Omitted (-40, -62, -99): observed lit deepslate redstone ore.
+# (-41, -60, -100)
 schema = 2
 gradients = [
     { pos = [0, 0, 0], block = "minecraft:deepslate" },

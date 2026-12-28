@@ -14,8 +14,8 @@ mod overworld;
 
 const JAVA_BEDROCK_FLOOR: &str = "java/bedrock-floor-v3";
 const JAVA_DEEPSLATE_TRANSITION: &str = "java/deepslate-transition-v3";
-const JAVA_NETHER_FLOOR: &str = "java/nether-floor-v1";
-const JAVA_NETHER_CEILING: &str = "java/nether-ceiling-v1";
+const JAVA_NETHER_FLOOR: &str = "java/nether-floor-v3";
+const JAVA_NETHER_CEILING: &str = "java/nether-ceiling-v3";
 const BEDROCK_OVERWORLD_FLOOR: &str = "bedrock/overworld-floor-v1";
 const BEDROCK_DEEPSLATE_TRANSITION: &str = "bedrock/deepslate-transition-v1";
 const BEDROCK_NETHER_FLOOR: &str = "bedrock/nether-floor-v1";

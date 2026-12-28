@@ -4,7 +4,7 @@ schema = 2
 [game]
 edition = "java"
 game_version = "1.19-1.19.3"
-texture_rule = "sodium/weighted-v2"
+texture_rule = "java/sodium-v2"
 
 [search]
 x_range = [-300, 301]

@@ -25,7 +25,7 @@ schema = 2
 [game]
 edition = "bedrock"
 game_version = "26.71"
-texture_rule = "bedrock/isotropic-v1"
+texture_rule = "bedrock/vanilla-v1"
 [search]
 x_range = [1, 2]
 y_range = [2, 3]
@@ -76,7 +76,7 @@ schema = 2
 [game]
 edition = "bedrock"
 game_version = "26.71"
-texture_rule = "bedrock/isotropic-v1"
+texture_rule = "bedrock/vanilla-v1"
 [search]
 x_range = [0, 1]
 y_range = [0, 1]
@@ -228,8 +228,8 @@ headings = [0, 90, 180, 270]
 #[test]
 fn java_nether_gradients_match_legacy_reference_counts() {
     for (rule, start, expected) in [
-        ("java/nether-floor-v1", 0, &[1600, 1259, 936, 633, 322][..]),
-        ("java/nether-ceiling-v1", 123, &[331, 622, 959, 1302, 1600]),
+        ("java/nether-floor-v3", 0, &[1600, 1259, 936, 633, 322][..]),
+        ("java/nether-ceiling-v3", 123, &[331, 622, 959, 1302, 1600]),
     ] {
         let end = start + expected.len() as i32;
         let input = format!(
@@ -667,7 +667,7 @@ schema = 2
 [game]
 edition = "java"
 game_version = "1.19.3"
-texture_rule = "sodium/weighted-v2"
+texture_rule = "java/sodium-v2"
 [search]
 x_range = [17, 18]
 y_range = [-4, -3]

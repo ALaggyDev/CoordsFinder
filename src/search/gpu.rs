@@ -673,7 +673,7 @@ codes = { x = 7, y = 13, z = 11 }
 
     #[test]
     fn gpu_matches_cpu_for_java_nether_gradients_when_available() {
-        for (rule, y) in [("java/nether-floor-v1", 0), ("java/nether-ceiling-v1", 123)] {
+        for (rule, y) in [("java/nether-floor-v3", 0), ("java/nether-ceiling-v3", 123)] {
             assert_gpu_matches_cpu(&format!(
                 r#"
 schema = 2
@@ -727,7 +727,7 @@ schema = 2
 [game]
 edition = "bedrock"
 game_version = "26.71"
-texture_rule = "bedrock/isotropic-v1"
+texture_rule = "bedrock/vanilla-v1"
 [search]
 x_range = [0, 1]
 y_range = [0, 1]

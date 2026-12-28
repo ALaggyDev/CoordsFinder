@@ -29,14 +29,14 @@ Heading `0` uses screenshot-local coordinates as entered. Heading `90` maps `(x,
 | Texture rule | Edition | Backend |
 | --- | --- | --- |
 | `java/vanilla-v1`, `java/vanilla-v2`, `java/vanilla-v3` | Java | CPU, wgpu |
-| `sodium/weighted-v1`, `sodium/weighted-v2` | Java with Sodium | CPU, wgpu |
-| `bedrock/isotropic-v1` | Bedrock | CPU, wgpu |
+| `java/sodium-v1`, `java/sodium-v2` | Java with Sodium | CPU, wgpu |
+| `bedrock/vanilla-v1` | Bedrock | CPU, wgpu |
 
 Use `face = "up"`, `"down"`, `"north"`, `"south"`, `"east"`, or `"west"` and `turn = 0`, `90`, `180`, or `270`. Measure the clockwise turn from the reference texture while looking at the named face from outside the block. `mirror = true` means a horizontal flip of the reference texture before the turn. Omit `mirror` if you can observe the angle but cannot determine the flip. The Java and Sodium modes use the same version families as their [legacy algorithms](../README.md#algorithm).
 
 Java and Sodium select built-in vanilla models by block ID, including dirt, netherrack, stone, and upright deepslate. [Minecraft model and UV data](https://mcasset.cloud/1.21.11/assets/minecraft/blockstates/stone.json)
 
-For Bedrock, use faces configured as isotropic in the resource pack. `bedrock/isotropic-v1` uses the four-way coordinate rotation shared by those faces at a position.
+For Bedrock, use faces configured as isotropic in the resource pack. `bedrock/vanilla-v1` uses the four-way coordinate rotation shared by those faces at a position.
 
 ## Offsets
 
@@ -58,8 +58,8 @@ Choose the boundary visible in the screenshot once in `game.gradient_rule`. Each
 | --- | --- | --- | --- |
 | `java/bedrock-floor-v3` | `minecraft:bedrock` and `minecraft:deepslate` | Y = −63 through −60 | CPU, wgpu |
 | `java/deepslate-transition-v3` | `minecraft:deepslate` and `minecraft:stone` | Y = 1 through 7 | CPU, wgpu |
-| `java/nether-floor-v1` | `minecraft:bedrock` and `minecraft:netherrack` | Y = 1 through 4 | CPU, wgpu |
-| `java/nether-ceiling-v1` | `minecraft:bedrock` and `minecraft:netherrack` | Y = 123 through 126 | CPU, wgpu |
+| `java/nether-floor-v3` | `minecraft:bedrock` and `minecraft:netherrack` | Y = 1 through 4 | CPU, wgpu |
+| `java/nether-ceiling-v3` | `minecraft:bedrock` and `minecraft:netherrack` | Y = 123 through 126 | CPU, wgpu |
 | `bedrock/overworld-floor-v1` | Bedrock presence or absence | Y = −62 through −60 | CPU |
 | `bedrock/deepslate-transition-v1` | `minecraft:deepslate` and `minecraft:stone` | Y = 1 through 7 | CPU, wgpu |
 | `bedrock/nether-floor-v1` | Bedrock presence or absence | Y = 2 through 4 | CPU |
