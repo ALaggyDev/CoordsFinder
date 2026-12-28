@@ -57,7 +57,7 @@ impl Search {
         texture::Rule::IDS
             .into_iter()
             .map(|(id, _)| (id, "texture"))
-            .chain([(offsets::ID, "offset")])
+            .chain([(offsets::ID, "offset"), (offsets::BEDROCK_ID, "offset")])
             .chain(gradient::RULE_IDS.into_iter().map(|id| (id, "gradient")))
     }
 

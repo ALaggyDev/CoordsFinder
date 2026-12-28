@@ -91,7 +91,7 @@ Plans, device details, progress, and the final count go to stderr. The live disp
 
 ## Schema v2
 
-V2 configs use named blocks, screenshot-local faces, and half-open search bounds. Texture, offset, and gradient searches can use CPU or wgpu, including combined searches. See the field definitions, rule IDs, and examples in the [schema v2 guide](./docs/schema-v2.md). For development and future GUI integration, see the [codebase guide](./docs/codebase-guide.md).
+V2 configs use named blocks, screenshot-local faces, and half-open search bounds. Texture and offset searches and Java gradients support CPU and wgpu. Bedrock Edition gradients use the CPU. See the [schema v2 guide](./docs/schema-v2.md) for rule IDs and examples and the [codebase guide](./docs/codebase-guide.md) for development.
 
 ## Legacy `.conf` format
 
@@ -128,7 +128,7 @@ More examples can be found in the [`examples`](./examples) folder.
 
 ### Algorithm
 
-Use the tables below for Java Edition. Bedrock Edition inputs use `bedrock/isotropic-v1` in schema v2.
+Use the tables below for Java Edition. Bedrock Edition inputs use schema v2. Its texture, offset, and bedrock generation rules are listed in the [schema v2 guide](./docs/schema-v2.md).
 
 | Minecraft version | Algorithm   |
 | ----------------- | ----------- |

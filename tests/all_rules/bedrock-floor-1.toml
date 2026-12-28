@@ -2,8 +2,6 @@
 # Cleared air gaps are modeled as deepslate; their original material was not verified.
 # Omitted (-39, -62, -100): observed deepslate redstone ore.
 # Omitted (-40, -62, -99): observed lit deepslate redstone ore.
-# No Bedrock floor gradient rule is supported; this sample is not runnable and was not tested.
-# 
 schema = 2
 gradients = [
     { pos = [0, 0, 0], block = "minecraft:deepslate" },
@@ -45,7 +43,7 @@ gradients = [
 [game]
 edition = "bedrock"
 game_version = "26.71"
-world_seed = -7188612026850895062
+gradient_rule = "bedrock/overworld-floor-v1"
 
 [search]
 x_range = [-300, 301]

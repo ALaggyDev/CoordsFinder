@@ -64,8 +64,13 @@ impl Search {
         } else {
             Some(LiftingPlan::new(&settings, &config.offsets)?)
         };
-        let mut tests =
-            Self::build_tests(settings.headings.len(), texture_checks, Vec::new(), None);
+        let mut tests = Self::build_tests(
+            settings.headings.len(),
+            texture_checks,
+            Vec::new(),
+            Check::Offset,
+            None,
+        );
         if !config.offsets.is_empty() {
             let raw = config
                 .offsets
@@ -108,6 +113,7 @@ impl Search {
         heading_count: usize,
         textures: Option<Vec<Vec<(Int3, texture::Check)>>>,
         offsets: Vec<Vec<(Int3, offsets::OffsetCheck)>>,
+        offset_check: fn(offsets::OffsetCheck) -> Check,
         gradients: Option<Vec<Vec<(Int3, gradient::Check)>>>,
     ) -> Vec<Vec<(Int3, Check)>> {
         let mut tests = vec![Vec::new(); heading_count];
@@ -124,7 +130,7 @@ impl Search {
             heading.extend(
                 checks
                     .into_iter()
-                    .map(|(pos, check)| (pos, Check::Offset(check))),
+                    .map(|(pos, check)| (pos, offset_check(check))),
             );
         }
         if let Some(gradients) = gradients {
@@ -210,6 +216,10 @@ impl Search {
             settings.headings.len(),
             texture_checks,
             offset_search.checks,
+            match game.edition {
+                Edition::Java => Check::Offset,
+                Edition::Bedrock => Check::BedrockOffset,
+            },
             gradient_checks,
         );
         let checks = CheckSet::new(tests, gradient_evaluator, settings.max_errors);

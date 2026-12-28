@@ -135,6 +135,97 @@ block = "minecraft:bedrock"
 }
 
 #[test]
+fn bedrock_overworld_floor_matches_saved_fixture() {
+    let search = Search::parse(
+        include_str!("all_rules/bedrock-floor-1.toml"),
+        "bedrock-floor-1.toml",
+    )
+    .unwrap();
+    let mut found = matches(&search)
+        .into_iter()
+        .map(|m| (m.x, m.y, m.z))
+        .collect::<Vec<_>>();
+    found.sort_unstable();
+    assert_eq!(
+        found,
+        [
+            (-300, -60, 0),
+            (-41, -60, -100),
+            (172, -60, 72),
+            (230, -60, -48)
+        ]
+    );
+    assert!(search.prepare_gpu().err().unwrap().contains("CPU backend"));
+}
+
+#[test]
+fn bedrock_nether_boundaries_match_saved_columns() {
+    // Columns straddle both X and Z chunk boundaries in the generated world.
+    let columns = [
+        (0, 0, 2, 3),
+        (1, 0, 2, 2),
+        (0, 1, 5, 4),
+        (15, 15, 5, 2),
+        (16, 16, 2, 2),
+        (17, 17, 5, 4),
+        (15, -1, 2, 2),
+        (16, -1, 3, 1),
+        (-17, -17, 4, 1),
+    ];
+    for (rule, base, step) in [
+        ("bedrock/nether-floor-v1", 0, 1),
+        ("bedrock/nether-ceiling-v1", 127, -1),
+    ] {
+        let gradients = columns
+            .iter()
+            .flat_map(|&(x, z, floor, ceiling)| {
+                let thickness = if step == 1 { floor } else { ceiling };
+                (0..5).map(move |depth| {
+                    let dy = step * depth;
+                    let material = if depth < thickness {
+                        "bedrock"
+                    } else {
+                        "netherrack"
+                    };
+                    format!(r#"{{ pos = [{x}, {dy}, {z}], block = "minecraft:{material}" }}"#)
+                })
+            })
+            .collect::<Vec<_>>()
+            .join(",\n");
+        let input = format!(
+            r#"
+schema = 2
+gradients = [
+{gradients}
+]
+[game]
+edition = "bedrock"
+game_version = "26.71"
+gradient_rule = "{rule}"
+[search]
+x_range = [-4, 5]
+y_range = [{}, {}]
+z_range = [-4, 5]
+headings = [0, 90, 180, 270]
+"#,
+            base - 2,
+            base + 3
+        );
+        let search = Search::parse(&input, "nether-boundary.toml").unwrap();
+        assert_eq!(
+            matches(&search),
+            [Match {
+                x: 0,
+                y: base,
+                z: 0,
+                direction: 0,
+                mismatches: 0,
+            }]
+        );
+    }
+}
+
+#[test]
 fn gradient_height_limits_preserve_material_precedence() {
     for (rule, block, start, expected) in [
         (

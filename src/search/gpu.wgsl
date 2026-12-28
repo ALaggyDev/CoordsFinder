@@ -65,6 +65,31 @@ fn coordinate_seed(x: u32, z: u32) -> u32 {
     return seed;
 }
 
+struct OffsetRng {
+    low: u64,
+    high: u64,
+}
+
+fn bedrock_offset_roll(rng: ptr<function, OffsetRng>) -> u32 {
+    let low = (*rng).low;
+    let high = (*rng).high ^ low;
+    let sum = low + (*rng).high;
+    (*rng).low = ((low << 49u) | (low >> 15u)) ^ high ^ (high << 21u);
+    (*rng).high = (high << 28u) | (high >> 36u);
+    return u32((((sum << 17u) | (sum >> 47u)) + low) >> 60u);
+}
+
+fn bedrock_offset_seed(x: i32, z: i32) -> u32 {
+    let coord = i64(x) * 3129871li ^ i64(z) * 116129781li;
+    let mixed = (coord * (coord * 42317861li + 11li)) >> 16u;
+    let seed = bitcast<u64>(i64(bitcast<i32>(u32(mixed)))) ^ SILVER_RATIO;
+    var rng = OffsetRng(stafford_mix13(seed), stafford_mix13(seed + GOLDEN_RATIO));
+    let code_x = bedrock_offset_roll(&rng);
+    let code_y = bedrock_offset_roll(&rng);
+    let code_z = bedrock_offset_roll(&rng);
+    return (code_x << 16u) | (code_y << 20u) | (code_z << 24u);
+}
+
 fn absolute_modulo_16(value: i32) -> u32 {
     let magnitude = select(value, 0i - value, value < 0i);
     return u32(magnitude) & 15u;
@@ -271,10 +296,14 @@ fn search_mixed(@builtin(global_invocation_id) id: vec3<u32>) {
                 );
                 failed = (accepted & (1u << variant)) == 0u;
             } else if kind == 1u {
-                let seed = coordinate_seed(
-                    bitcast<u32>(x + entry.values.x),
-                    bitcast<u32>(z + entry.values.y),
-                );
+                let sample_x = x + entry.values.x;
+                let sample_z = z + entry.values.y;
+                var seed = 0u;
+                if (tag & (1u << 29u)) != 0u {
+                    seed = bedrock_offset_seed(sample_x, sample_z);
+                } else {
+                    seed = coordinate_seed(bitcast<u32>(sample_x), bitcast<u32>(sample_z));
+                }
                 let packed = bitcast<u32>(entry.values.z);
                 let mask_x = packed & 0xffffu;
                 let mask_y = packed >> 16u;

@@ -18,6 +18,7 @@ const KIND_TEXTURE: u32 = 0;
 const KIND_OFFSET: u32 = 1;
 const KIND_GRADIENT: u32 = 2;
 const GROUP_END: u32 = 1 << 28;
+const BEDROCK_OFFSET: u32 = 1 << 29;
 
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
@@ -99,6 +100,9 @@ impl GpuProgram {
         }
         let mut boundary = GpuBoundary::default();
         if let Some(evaluator) = compiled.gradient() {
+            let evaluator = evaluator
+                .java()
+                .ok_or("Bedrock Edition bedrock gradients use the CPU backend")?;
             let layer = evaluator.layer();
             let transition = evaluator.transition();
             boundary.values[0] = layer.start;
@@ -165,14 +169,19 @@ fn lower_check(
                 (u32::from(accepted) | tag) as i32,
             ]
         }
-        Check::Offset(check) => {
-            let tag = (KIND_OFFSET << 30) | end_flag;
-            let packed = u32::from(check.0[0]) | (u32::from(check.0[1]) << 16);
+        Check::Offset(masks) | Check::BedrockOffset(masks) => {
+            let bedrock = if matches!(check, Check::BedrockOffset(_)) {
+                BEDROCK_OFFSET
+            } else {
+                0
+            };
+            let tag = (KIND_OFFSET << 30) | end_flag | bedrock;
+            let packed = u32::from(masks.0[0]) | (u32::from(masks.0[1]) << 16);
             [
                 position.x,
                 position.z,
                 packed as i32,
-                (u32::from(check.0[2]) | tag) as i32,
+                (u32::from(masks.0[2]) | tag) as i32,
             ]
         }
         Check::Gradient(check) => {
@@ -626,6 +635,27 @@ mod tests {
             )
             .unwrap();
         assert_eq!(sorted_matches(gpu), sorted_matches(cpu));
+    }
+
+    #[test]
+    fn gpu_matches_cpu_for_bedrock_offsets_when_available() {
+        assert_gpu_matches_cpu(
+            r#"
+schema = 2
+[game]
+edition = "bedrock"
+game_version = "26.71"
+offset_rule = "bedrock/block-offset-v1"
+[search]
+x_range = [29999990, 30000001]
+z_range = [-30000000, -29999990]
+headings = [0, 90, 180, 270]
+[[offsets]]
+pos = [0, 0, 0]
+block = "minecraft:short_grass"
+codes = { x = 7, y = 13, z = 11 }
+"#,
+        );
     }
 
     #[test]

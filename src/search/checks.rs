@@ -8,6 +8,7 @@ use crate::types::{Int3, Match};
 pub(crate) enum Check {
     Texture(texture::Check),
     Offset(offsets::OffsetCheck),
+    BedrockOffset(offsets::OffsetCheck),
     Gradient(gradient::Check),
 }
 
@@ -15,7 +16,7 @@ impl Check {
     fn rank(self) -> u8 {
         // Offset checks are cheap and can reject a block before its other checks.
         match self {
-            Self::Offset(_) => 0,
+            Self::Offset(_) | Self::BedrockOffset(_) => 0,
             Self::Texture(_) => 1,
             Self::Gradient(_) => 2,
         }
@@ -25,6 +26,7 @@ impl Check {
         match self {
             Self::Texture(check) => check.matches(position),
             Self::Offset(check) => check.matches(position),
+            Self::BedrockOffset(check) => check.matches_bedrock(position),
             Self::Gradient(check) => gradient
                 .expect("gradient observations have a compiled evaluator")
                 .matches(position, &check),

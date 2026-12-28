@@ -8,12 +8,12 @@ use serde::Deserialize;
 use crate::config::{Edition, SearchSettings};
 use crate::types::Int3;
 
-use super::validate_java_rule;
-
+mod bedrock;
 pub(crate) mod legacy;
 pub(crate) mod lifting;
 
 pub(crate) const ID: &str = "java/block-offset-v1";
+pub(crate) const BEDROCK_ID: &str = "bedrock/block-offset-v1";
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -51,7 +51,21 @@ pub(crate) fn compile(
     rule: Option<&str>,
     settings: &SearchSettings,
 ) -> Result<Compiled, String> {
-    validate_java_rule(rule, ID, "offset", !observations.is_empty(), edition)?;
+    let expected_rule = match edition {
+        Edition::Java => ID,
+        Edition::Bedrock => BEDROCK_ID,
+    };
+    match rule {
+        Some(id) if id != expected_rule => {
+            return Err(format!(
+                "offset rule '{id}' is unavailable for {edition} Edition"
+            ));
+        }
+        None if !observations.is_empty() => {
+            return Err("game.offset_rule is required for offset observations".to_owned());
+        }
+        _ => {}
+    }
     let mut checks = BTreeMap::<Int3, OffsetCheck>::new();
     for (index, observation) in observations.iter().enumerate() {
         let offset = OffsetInfo {
@@ -66,14 +80,17 @@ pub(crate) fn compile(
                 "minecraft:pointed_dripstone" | "minecraft:sulfur_spikes"
             ),
         };
-        let check =
-            OffsetCheck::new(&offset).map_err(|error| format!("offsets[{index}]: {error}"))?;
+        let check = match edition {
+            Edition::Java => OffsetCheck::new(&offset),
+            Edition::Bedrock => OffsetCheck::bedrock(&offset, &observation.block),
+        }
+        .map_err(|error| format!("offsets[{index}]: {error}"))?;
         checks
             .entry(offset.position)
             .and_modify(|current| current.intersect(check))
             .or_insert(check);
     }
-    let lifting = if settings.max_errors == 0 && !checks.is_empty() {
+    let lifting = if edition == Edition::Java && settings.max_errors == 0 && !checks.is_empty() {
         lifting::LiftingPlan::from_checks(
             settings,
             checks.iter().map(|(&pos, &check)| (pos, check)),
@@ -169,6 +186,26 @@ impl OffsetCheck {
         })))
     }
 
+    fn bedrock(observation: &OffsetInfo, block: &str) -> Result<Self, String> {
+        let codes = observation.nibbles;
+        if codes.iter().flatten().any(|&code| code > 15) || codes.iter().all(Option::is_none) {
+            return Err("expected at least one offset code in 0..=15".to_owned());
+        }
+        if codes[1].is_some()
+            && !matches!(
+                block,
+                "minecraft:short_grass"
+                    | "minecraft:fern"
+                    | "minecraft:short_dry_grass"
+                    | "minecraft:tall_dry_grass"
+            )
+        {
+            return Err(format!("'{block}' has no supported Bedrock Y offset"));
+        }
+        // Narrow Bedrock profiles use all 16 positions across their smaller range.
+        Ok(Self(codes.map(|code| nibble_mask(code, false))))
+    }
+
     pub(crate) fn rotate(self, direction: i32) -> Self {
         let [x, y, z] = self.0;
         Self(match direction {
@@ -187,6 +224,10 @@ impl OffsetCheck {
 
     pub(crate) fn matches(self, pos: Int3) -> bool {
         self.matches_column(pos.x, pos.z)
+    }
+
+    pub(crate) fn matches_bedrock(self, pos: Int3) -> bool {
+        bedrock::matches(pos, self.0)
     }
 
     fn matches_column(self, x: i32, z: i32) -> bool {

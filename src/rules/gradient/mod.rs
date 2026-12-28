@@ -8,12 +8,22 @@ use serde::Deserialize;
 use crate::config::{Edition, SearchSettings};
 use crate::types::Int3;
 
+mod bedrock;
 mod overworld;
 
 const BEDROCK_FLOOR: &str = "java/bedrock-floor-v3";
 const DEEPSLATE_TRANSITION: &str = "java/deepslate-transition-v3";
+const BEDROCK_OVERWORLD_FLOOR: &str = "bedrock/overworld-floor-v1";
+const BEDROCK_NETHER_FLOOR: &str = "bedrock/nether-floor-v1";
+const BEDROCK_NETHER_CEILING: &str = "bedrock/nether-ceiling-v1";
 
-pub(crate) const RULE_IDS: [&str; 2] = [BEDROCK_FLOOR, DEEPSLATE_TRANSITION];
+pub(crate) const RULE_IDS: [&str; 5] = [
+    BEDROCK_FLOOR,
+    DEEPSLATE_TRANSITION,
+    BEDROCK_OVERWORLD_FLOOR,
+    BEDROCK_NETHER_FLOOR,
+    BEDROCK_NETHER_CEILING,
+];
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -27,7 +37,14 @@ pub(crate) struct Check {
     pub(crate) filled: bool,
 }
 
-pub(crate) struct Evaluator {
+pub(crate) struct Evaluator(Generator);
+
+enum Generator {
+    Java(JavaGradient),
+    Bedrock(bedrock::Surface),
+}
+
+pub(crate) struct JavaGradient {
     rng_state: [u64; 2],
     boundary: Boundary,
 }
@@ -89,7 +106,16 @@ pub(crate) fn compile(
     seed: Option<i64>,
     settings: &SearchSettings,
 ) -> Result<Option<Compiled>, String> {
-    if let Some(id) = rule.filter(|id| edition != Edition::Java || !RULE_IDS.contains(id)) {
+    if let Some(id) = rule.filter(|id| {
+        !matches!(
+            (edition, *id),
+            (Edition::Java, BEDROCK_FLOOR | DEEPSLATE_TRANSITION)
+                | (
+                    Edition::Bedrock,
+                    BEDROCK_OVERWORLD_FLOOR | BEDROCK_NETHER_FLOOR | BEDROCK_NETHER_CEILING
+                )
+        )
+    }) {
         return Err(format!(
             "gradient rule '{id}' is unavailable for {edition} Edition"
         ));
@@ -98,32 +124,51 @@ pub(crate) fn compile(
         return Ok(None);
     }
     let boundary = rule.ok_or("game.gradient_rule is required for gradient observations")?;
-    let seed = seed.ok_or("game.world_seed is required for Java Overworld gradients")?;
 
-    // Each boundary supplies its two materials, RNG salt, solid layer, and
-    // randomized transition height range.
-    let (filled_block, gap_block, salt, layer, transition) = match boundary {
-        BEDROCK_FLOOR => (
-            "minecraft:bedrock",
-            "minecraft:deepslate",
-            overworld::BEDROCK_SALT,
-            -64..1,
-            -64..-59,
-        ),
-        DEEPSLATE_TRANSITION => (
-            "minecraft:deepslate",
-            "minecraft:stone",
-            overworld::DEEPSLATE_SALT,
-            -59..320,
-            0..8,
-        ),
+    let (generator, filled_block, gap_block) = match boundary {
+        BEDROCK_FLOOR | DEEPSLATE_TRANSITION => {
+            let seed = seed.ok_or("game.world_seed is required for Java Overworld gradients")?;
+            let (filled, gap, salt, layer, transition) = if boundary == BEDROCK_FLOOR {
+                (
+                    "minecraft:bedrock",
+                    "minecraft:deepslate",
+                    overworld::BEDROCK_SALT,
+                    -64..1,
+                    -64..-59,
+                )
+            } else {
+                (
+                    "minecraft:deepslate",
+                    "minecraft:stone",
+                    overworld::DEEPSLATE_SALT,
+                    -59..320,
+                    0..8,
+                )
+            };
+            (
+                Generator::Java(JavaGradient {
+                    rng_state: overworld::state(seed, salt),
+                    boundary: Boundary::new(layer, transition),
+                }),
+                filled,
+                Some(gap),
+            )
+        }
+        BEDROCK_OVERWORLD_FLOOR | BEDROCK_NETHER_FLOOR | BEDROCK_NETHER_CEILING => {
+            let surface = match boundary {
+                BEDROCK_OVERWORLD_FLOOR => bedrock::Surface::OverworldFloor,
+                BEDROCK_NETHER_FLOOR => bedrock::Surface::NetherFloor,
+                _ => bedrock::Surface::NetherCeiling,
+            };
+            (Generator::Bedrock(surface), "minecraft:bedrock", None)
+        }
         _ => unreachable!("validated gradient rule"),
     };
     let mut checks = BTreeMap::new();
     for (index, observation) in observations.iter().enumerate() {
         let filled = match observation.block.as_str() {
             block if block == filled_block => true,
-            block if block == gap_block => false,
+            block if gap_block.is_none_or(|gap| block == gap) => false,
             block => {
                 return Err(format!(
                     "gradients[{index}]: '{block}' is outside the material set for '{boundary}'"
@@ -145,10 +190,7 @@ pub(crate) fn compile(
         })
         .collect();
     Ok(Some(Compiled {
-        evaluator: Evaluator {
-            rng_state: overworld::state(seed, salt),
-            boundary: Boundary::new(layer, transition),
-        },
+        evaluator: Evaluator(generator),
         checks,
     }))
 }
@@ -166,7 +208,7 @@ impl Compiled {
     pub(crate) fn candidate_y_range(&self) -> Range<i64> {
         let mut range = i64::MIN..i64::MAX;
         for &(pos, check) in &self.checks[0] {
-            let heights = self.evaluator.boundary.material_heights(check.filled);
+            let heights = self.evaluator.material_heights(check.filled);
             let offset = i64::from(pos.y);
             range.start = range
                 .start
@@ -178,11 +220,31 @@ impl Compiled {
 }
 
 impl Evaluator {
-    pub(crate) fn matches(&self, position: Int3, check: &Check) -> bool {
-        self.boundary
-            .matches(self.rng_state, position, check.filled)
+    fn material_heights(&self, filled: bool) -> Range<i32> {
+        match &self.0 {
+            Generator::Java(java) => java.boundary.material_heights(filled),
+            Generator::Bedrock(surface) => surface.heights(filled),
+        }
     }
 
+    pub(crate) fn matches(&self, position: Int3, check: &Check) -> bool {
+        match &self.0 {
+            Generator::Java(java) => java
+                .boundary
+                .matches(java.rng_state, position, check.filled),
+            Generator::Bedrock(surface) => surface.matches(position, check.filled),
+        }
+    }
+
+    pub(crate) fn java(&self) -> Option<&JavaGradient> {
+        match &self.0 {
+            Generator::Java(java) => Some(java),
+            Generator::Bedrock(_) => None,
+        }
+    }
+}
+
+impl JavaGradient {
     pub(crate) fn rng_state(&self) -> [u64; 2] {
         self.rng_state
     }
