@@ -27,23 +27,48 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux windowing headers
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwayland-dev libxkbcommon-dev \
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libssl-dev
       - name: Build
-        run: cargo build --release --locked
+        run: cargo build --release --locked --workspace
 
-      - name: Name release asset
+      - name: Package release assets
         shell: bash
         run: |
+          set -euo pipefail
           extension=""
           if [[ "${{ runner.os }}" == "Windows" ]]; then
             extension=".exe"
           fi
           mv "target/release/coordsfinder$extension" "coordsfinder-${{ matrix.target }}$extension"
+          if [[ "${{ runner.os }}" == "macOS" ]]; then
+            app="CoordsFinder.app"
+            mkdir -p "$app/Contents/MacOS"
+            cp gui/macos/Info.plist "$app/Contents/Info.plist"
+            pkgid=$(cargo pkgid --locked -p coordsfinder-gui)
+            version=${pkgid##*@}
+            plutil -insert CFBundleVersion -string "$version" "$app/Contents/Info.plist"
+            plutil -insert CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
+            mv target/release/coordsfinder-gui "$app/Contents/MacOS/coordsfinder-gui"
+            codesign --force --sign - "$app"
+            ditto -c -k --keepParent "$app" "coordsfinder-gui-${{ matrix.target }}.zip"
+          else
+            mv "target/release/coordsfinder-gui$extension" "coordsfinder-gui-${{ matrix.target }}$extension"
+          fi
 
-      - name: Upload release asset
+      - name: Upload release assets
         uses: actions/upload-artifact@v7
         with:
           name: coordsfinder-${{ matrix.target }}
-          path: coordsfinder-${{ matrix.target }}*
+          path: |
+            coordsfinder-${{ matrix.target }}*
+            coordsfinder-gui-${{ matrix.target }}*
           if-no-files-found: error
 
   publish:

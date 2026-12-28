@@ -6,15 +6,27 @@ on:
 
 jobs:
   rust:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022, macos-14]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - name: Install Linux windowing headers
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwayland-dev libxkbcommon-dev \
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libssl-dev
       - name: Format
-        run: cargo fmt -- --check
+        run: cargo fmt --all -- --check
       - name: Lint
-        run: cargo clippy --all-targets
+        run: cargo clippy --locked --workspace --all-targets
       - name: Test
-        run: cargo test --all-targets
+        run: cargo test --locked --workspace --all-targets

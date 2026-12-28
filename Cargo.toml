@@ -6,6 +6,11 @@ rust-version = "1.87"
 license = "MIT"
 description = "Find Minecraft coordinates from observed block patterns"
 
+[workspace]
+members = ["gui"]
+default-members = ["."]
+resolver = "3"
+
 [dependencies]
 anstream = "1"
 bytemuck = { version = "1.23", features = ["derive"] }

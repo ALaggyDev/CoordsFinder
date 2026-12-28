@@ -30,6 +30,20 @@ Pre-built binaries are available for Windows, Linux, and Apple-silicon Macs. Eac
 
 The CPU backend has no additional runtime requirements. The optional GPU backend needs a driver with wgpu's `SHADER_INT64` feature. This is available through Vulkan, DirectX 12 with DXC, and Metal 2.3+ on supported hardware. In the default `auto` mode, CoordsFinder uses a compatible GPU when available and otherwise falls back to CPU.
 
+### Desktop app
+
+Choose a `coordsfinder-gui` download for your platform from the [releases page](https://github.com/ALaggyDev/CoordsFinder/releases/latest). On macOS, unzip the download and open `CoordsFinder.app`. On Linux, make the downloaded binary executable and launch it from your desktop or terminal. The Linux desktop app uses OpenGL, with an XDG Desktop Portal or Zenity for the file dialogs.
+
+Open, drop, or paste a TOML, JSON, or legacy `.conf` search config. You can use a config exported by WebCoordsFinder or try [`examples/v2.toml`](./examples/v2.toml). The main screen summarizes the bounds, headings, scan order, error budget, observation rules, and planned work. Leave **Backend** on **Auto** and click **Start scan**. The scan shows compact progress counts, elapsed time, throughput, and estimated time remaining. Open **Details** to view or copy the complete configuration, tile sizes, and device diagnostics.
+
+Click **Copy** on a match to copy its coordinates, or **Export CSV** after the scan finishes or stops. The table previews up to 10,000 matches. The CSV includes all matches found, with an empty Y field when the search can't resolve height.
+
+To run the desktop app from source with Rust 1.95 or later:
+
+```sh
+cargo run --release -p coordsfinder-gui
+```
+
 ### Build with Cargo
 
 Requirements:
