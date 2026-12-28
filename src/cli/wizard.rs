@@ -8,8 +8,10 @@ use std::process::ExitCode;
 
 use coordsfinder::VERSION;
 use coordsfinder::search::Search;
+use crossterm::event::{self, Event, KeyEventKind};
+use crossterm::terminal as console;
 use inquire::ui::RenderConfig;
-use inquire::{Confirm, InquireError, Select, Text};
+use inquire::{InquireError, Select, Text};
 
 use super::report::{self, Terminal, WARNING};
 use super::{Backend, ScanOptions, load_search, scan};
@@ -116,7 +118,7 @@ fn prompt_search(theme: RenderConfig<'_>, terminal: Terminal) -> Result<Search, 
     }
 }
 
-/// Previews the search, selects the backend, and confirms the scan.
+/// Previews the search, collects scan settings, and waits after the scan ends.
 fn guided_scan(theme: RenderConfig<'_>, terminal: Terminal) -> Result<ExitCode, Box<dyn Error>> {
     let search = prompt_search(theme, terminal)?;
     report::search(&mut terminal.stderr(), &search)?;
@@ -129,18 +131,34 @@ fn guided_scan(theme: RenderConfig<'_>, terminal: Terminal) -> Result<ExitCode, 
     .with_help_message("↑/↓ move  ·  Enter select  ·  Esc exit")
     .with_render_config(theme)
     .prompt()?;
+    let output = Text::new("Append matches to file")
+        .with_help_message("Enter a path or leave blank to skip")
+        .with_render_config(theme)
+        .prompt()?;
+    let output = path_input(&output);
     let options = ScanOptions {
         backend,
+        output: (!output.as_os_str().is_empty()).then(|| output.to_owned()),
         ..ScanOptions::default()
     };
-    if !Confirm::new("Start this scan?")
-        .with_default(true)
-        .with_render_config(theme)
-        .prompt()?
-    {
-        return Ok(ExitCode::SUCCESS);
-    }
-    Ok(scan::run(&search, &options, terminal)?)
+    let code = scan::run(&search, &options, terminal)?;
+    wait_for_key(terminal)?;
+    Ok(code)
+}
+
+/// Reads a key without echo or requiring Enter, then restores terminal input.
+fn wait_for_key(terminal: Terminal) -> io::Result<()> {
+    writeln!(terminal.stderr(), "\nPress any key to close…")?;
+    console::enable_raw_mode()?;
+    let key_result = loop {
+        match event::read() {
+            Ok(Event::Key(key)) if key.kind == KeyEventKind::Press => break Ok(()),
+            Ok(_) => {}
+            Err(error) => break Err(error),
+        }
+    };
+    console::disable_raw_mode()?;
+    key_result
 }
 
 /// Accepts unquoted paths and paths pasted with shell-style outer quotes.

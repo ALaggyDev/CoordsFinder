@@ -50,6 +50,8 @@ The executable is `target/release/coordsfinder` (`coordsfinder.exe` on Windows).
 
 Pass a schema v2 TOML or JSON file or a legacy `.conf` file directly to CoordsFinder. Run `coordsfinder` on its own in a terminal, or use `coordsfinder interactive`, to open the keyboard-driven launcher.
 
+In the launcher, press Enter at the output path prompt to start the scan. Supply a path to append matches to a file, or leave it blank to show matches only in the terminal. After the scan ends, press any key to close the launcher.
+
 ```sh
 coordsfinder ./examples/v2.toml
 coordsfinder inspect ./examples/v2.toml

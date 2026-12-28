@@ -241,6 +241,7 @@ dependencies = [
  "anstream",
  "bytemuck",
  "clap",
+ "crossterm",
  "ctrlc",
  "indicatif",
  "inquire",
