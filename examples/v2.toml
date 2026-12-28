@@ -5,6 +5,8 @@ edition = "java"
 game_version = "1.21.11"
 texture_rule = "java/vanilla-v3"
 offset_rule = "java/block-offset-v1"
+gradient_rule = "java/deepslate-transition-v3"
+world_seed = 12345
 
 [search]
 x_range = [-8, 9]
@@ -24,3 +26,7 @@ mirror = false
 pos = [0, 0, 1]
 block = "minecraft:pointed_dripstone"
 codes = { x = 2, z = 10 }
+
+[[gradients]]
+pos = [1, 0, 0]
+block = "minecraft:deepslate"
