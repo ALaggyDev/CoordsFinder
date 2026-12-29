@@ -198,8 +198,8 @@ Benchmark setup:
 
 |                   | CPU (1 thread)   | CPU (20 threads) | GPU (Vulkan)        |
 | ----------------- | ---------------- | ---------------- | ------------------- |
-| Peak position/sec | 188M             | 2,180M           | **165,000M!**       |
-| Estimated time    | 17 hours 57 mins | 1 hours 33 mins  | **1 mins 14 secs!** |
+| Peak position/sec | 216M             | 2,510M           | **165,000M!**       |
+| Estimated time    | 15 hours 38 mins | 1 hours 21 mins  | **1 mins 14 secs!** |
 
 ## FAQ
 

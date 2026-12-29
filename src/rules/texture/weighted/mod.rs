@@ -11,7 +11,7 @@ use constraints::PreparedFilters;
 pub(crate) mod constraints;
 pub(crate) mod legacy;
 mod models;
-mod sampler;
+pub(crate) mod sampler;
 
 #[cfg(test)]
 pub(crate) use models::visible_four_way;
