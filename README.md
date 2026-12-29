@@ -38,8 +38,6 @@ Download `coordsfinder-gui` for your platform. Give it a schema v2 TOML/JSON con
 
 Click **Details…** to see the full configuration, tile sizes, device diagnostics, and scan status, with a button to copy the whole report. Matches show up in a table as they're found, with a **Copy** button on each row that copies its `X Y Z`. The table previews up to 10,000 matches, and once a scan finishes or is stopped, **Export CSV…** saves every match found, with an empty Y column when the search can't determine height.
 
-![CoordsFinder desktop app showing a scan in progress](docs/GUI.png)
-
 ## Command line
 
 The CLI got a rewrite too. You can pass a config straight to it, use one of the subcommands, or run it with no arguments in a terminal to open the keyboard-driven launcher.
