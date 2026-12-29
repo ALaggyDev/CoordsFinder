@@ -1,12 +1,9 @@
 //! Core types and algorithms for CoordsFinder.
 
+pub mod backend;
 pub mod config;
-pub mod cpu;
-pub mod filter;
-pub mod gpu;
-pub mod offset;
-pub mod scan;
-pub mod texture;
+mod rules;
+pub mod search;
 pub mod types;
 
 /// Version of the CoordsFinder crate and command-line application.

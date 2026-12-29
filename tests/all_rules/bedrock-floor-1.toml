@@ -1,0 +1,50 @@
+# (-41, -60, -100)
+schema = 2
+gradients = [
+    { pos = [0, 0, 0], block = "minecraft:deepslate" },
+    { pos = [0, -1, 0], block = "minecraft:bedrock" },
+    { pos = [0, -2, 0], block = "minecraft:bedrock" },
+    { pos = [0, -3, 0], block = "minecraft:bedrock" },
+    { pos = [1, 0, 0], block = "minecraft:deepslate" },
+    { pos = [1, -1, 0], block = "minecraft:deepslate" },
+    { pos = [1, -2, 0], block = "minecraft:bedrock" },
+    { pos = [1, -3, 0], block = "minecraft:bedrock" },
+    { pos = [2, 0, 0], block = "minecraft:deepslate" },
+    { pos = [2, -1, 0], block = "minecraft:deepslate" },
+    { pos = [2, -3, 0], block = "minecraft:bedrock" },
+    { pos = [0, 0, 1], block = "minecraft:deepslate" },
+    { pos = [0, -1, 1], block = "minecraft:deepslate" },
+    { pos = [0, -2, 1], block = "minecraft:deepslate" },
+    { pos = [0, -3, 1], block = "minecraft:bedrock" },
+    { pos = [1, 0, 1], block = "minecraft:deepslate" },
+    { pos = [1, -1, 1], block = "minecraft:deepslate" },
+    { pos = [1, -3, 1], block = "minecraft:bedrock" },
+    { pos = [2, 0, 1], block = "minecraft:bedrock" },
+    { pos = [2, -1, 1], block = "minecraft:bedrock" },
+    { pos = [2, -2, 1], block = "minecraft:bedrock" },
+    { pos = [2, -3, 1], block = "minecraft:bedrock" },
+    { pos = [0, 0, -1], block = "minecraft:bedrock" },
+    { pos = [0, -1, -1], block = "minecraft:bedrock" },
+    { pos = [0, -2, -1], block = "minecraft:bedrock" },
+    { pos = [0, -3, -1], block = "minecraft:bedrock" },
+    { pos = [1, 0, -1], block = "minecraft:bedrock" },
+    { pos = [1, -1, -1], block = "minecraft:bedrock" },
+    { pos = [1, -2, -1], block = "minecraft:bedrock" },
+    { pos = [1, -3, -1], block = "minecraft:bedrock" },
+    { pos = [2, 0, -1], block = "minecraft:bedrock" },
+    { pos = [2, -1, -1], block = "minecraft:bedrock" },
+    { pos = [2, -2, -1], block = "minecraft:bedrock" },
+    { pos = [2, -3, -1], block = "minecraft:bedrock" },
+]
+
+[game]
+edition = "bedrock"
+game_version = "26.71"
+gradient_rule = "bedrock/overworld-floor-v1"
+
+[search]
+x_range = [-300, 301]
+y_range = [-60, -59]
+z_range = [-300, 301]
+headings = [0]
+max_errors = 0

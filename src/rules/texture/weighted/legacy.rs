@@ -2,83 +2,120 @@
 
 use std::collections::HashMap;
 
-use crate::types::{
-    CompiledRotation, Face, Int3, MAX_FILTER_COUNT, RotationInfo, RotationKind, TextureAlgorithm,
-};
+use crate::types::{Int3, rotate_xz};
 
-pub(crate) fn rotate_xz(x: i32, z: i32, direction: i32) -> (i32, i32) {
-    match direction / 90 {
-        1 => (-z, x),
-        2 => (-x, -z),
-        3 => (z, -x),
-        _ => (x, z),
+use super::super::faces::Face;
+use super::TextureAlgorithm;
+use super::constraints::{CompiledRotation, MAX_FILTER_COUNT, PreparedDirection, PreparedFilters};
+use super::models::{netherrack_turn, visible_four_way};
+
+/// How a configured texture observation is interpreted.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum RotationKind {
+    StandardFourWay,
+    StandardSide,
+    Netherrack(Face),
+}
+
+/// One texture observation at an offset from a candidate origin.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct RotationInfo {
+    pub x: i8,
+    pub y: i8,
+    pub z: i8,
+    pub rotation: u8,
+    pub kind: RotationKind,
+}
+
+impl RotationInfo {
+    /// Creates a normalized observation for a four-state face or two-state side.
+    pub(crate) fn new(x: i8, y: i8, z: i8, rotation: u8, side: bool) -> Self {
+        let kind = if side {
+            RotationKind::StandardSide
+        } else {
+            RotationKind::StandardFourWay
+        };
+        Self {
+            x,
+            y,
+            z,
+            rotation: rotation % if side { 2 } else { 4 },
+            kind,
+        }
+    }
+
+    /// Creates a netherrack face observation.
+    pub(crate) fn netherrack(x: i8, y: i8, z: i8, rotation: u8, face: Face) -> Self {
+        Self {
+            x,
+            y,
+            z,
+            rotation: rotation % 4,
+            kind: RotationKind::Netherrack(face),
+        }
     }
 }
 
-/// Netherrack's visible raw-PNG rotations for model indices 0 through 15.
-/// Face order is up, down, north, south, east, west.
-const NETHERRACK_FACE_ROTATIONS: [[u8; 6]; 16] = [
-    [0, 0, 0, 0, 0, 0],
-    [0, 2, 2, 0, 1, 3],
-    [0, 0, 2, 2, 2, 2],
-    [2, 0, 2, 0, 3, 1],
-    [1, 3, 0, 0, 0, 0],
-    [1, 1, 3, 1, 2, 0],
-    [1, 3, 2, 2, 2, 2],
-    [3, 3, 1, 3, 2, 0],
-    [2, 2, 0, 0, 0, 0],
-    [2, 0, 0, 2, 3, 1],
-    [2, 2, 2, 2, 2, 2],
-    [0, 2, 0, 2, 1, 3],
-    [3, 1, 0, 0, 0, 0],
-    [3, 3, 1, 3, 0, 2],
-    [3, 1, 2, 2, 2, 2],
-    [1, 1, 3, 1, 0, 2],
-];
+pub(crate) fn parse_row(value: &str) -> Result<RotationInfo, String> {
+    let (coordinates, variant) = value
+        .split_once('|')
+        .ok_or_else(|| "filter rows must be: x y z | variant [side]".to_owned())?;
+    let coordinates = coordinates
+        .split_whitespace()
+        .map(str::parse::<i8>)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| "filter offsets must fit in int8 range [-128, 127]".to_owned())?;
+    if coordinates.len() != 3 {
+        return Err("filter rows must contain three coordinates".to_owned());
+    }
+
+    let mut variant = variant.split_whitespace();
+    let rotation = variant
+        .next()
+        .ok_or_else(|| "filter row is missing a variant".to_owned())?
+        .parse::<u8>()
+        .map_err(|_| "filter variant must be a non-negative integer".to_owned())?;
+    let marker = variant.next().map(str::to_ascii_lowercase);
+    if variant.next().is_some() {
+        return Err("unexpected extra token in filter row".to_owned());
+    }
+    let (side, netherrack_face) = match marker.as_deref() {
+        None | Some("normal" | "false" | "0") => (false, None),
+        Some("side" | "true" | "1") => (true, None),
+        Some("netherrack-up") => (false, Some(Face::Up)),
+        Some("netherrack-down") => (false, Some(Face::Down)),
+        Some("netherrack-north") => (false, Some(Face::North)),
+        Some("netherrack-south") => (false, Some(Face::South)),
+        Some("netherrack-east") => (false, Some(Face::East)),
+        Some("netherrack-west") => (false, Some(Face::West)),
+        Some(marker) => return Err(format!("invalid filter marker '{marker}'")),
+    };
+    let maximum = if side { 1 } else { 3 };
+    if rotation > maximum {
+        return Err(format!("variant {rotation} exceeds maximum {maximum}"));
+    }
+    Ok(match netherrack_face {
+        Some(face) => RotationInfo::netherrack(
+            coordinates[0],
+            coordinates[1],
+            coordinates[2],
+            rotation,
+            face,
+        ),
+        None => RotationInfo::new(
+            coordinates[0],
+            coordinates[1],
+            coordinates[2],
+            rotation,
+            side,
+        ),
+    })
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SelectorFamily {
     Standard,
     Netherrack,
-}
-
-/// One direction-specific, fully compiled runtime filter.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct PreparedDirection {
-    pub constraints: Vec<CompiledRotation>,
-    pub forced_errors: i32,
-}
-
-/// Compiled filters for every configured direction, plus recoverable conflicts.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct PreparedFilters {
-    pub directions: Vec<PreparedDirection>,
-    pub conflicts_by_direction: Vec<(i32, Vec<Int3>)>,
-}
-
-impl PreparedFilters {
-    /// Describes masks that can never match and consume the error budget.
-    pub fn warning(&self) -> Option<String> {
-        if self.conflicts_by_direction.is_empty() {
-            return None;
-        }
-        let details = self
-            .conflicts_by_direction
-            .iter()
-            .map(|(direction, offsets)| {
-                let offsets = offsets
-                    .iter()
-                    .map(|offset| format!("({}, {}, {})", offset.x, offset.y, offset.z))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                format!("direction {direction}: {offsets}")
-            })
-            .collect::<Vec<_>>()
-            .join("; ");
-        Some(format!(
-            "combined observations create forced block errors ({details})"
-        ))
-    }
 }
 
 fn family(kind: RotationKind) -> SelectorFamily {
@@ -88,27 +125,15 @@ fn family(kind: RotationKind) -> SelectorFamily {
     }
 }
 
-fn face_index(face: Face) -> usize {
-    match face {
-        Face::Up => 0,
-        Face::Down => 1,
-        Face::North => 2,
-        Face::South => 3,
-        Face::East => 4,
-        Face::West => 5,
-    }
-}
-
-fn visible_four_way(algorithm: TextureAlgorithm, index: u8) -> u8 {
-    match algorithm {
-        TextureAlgorithm::Vanilla3 => index >> 2,
-        _ => index & 3,
-    }
-}
-
 fn acceptance_mask(observation: RotationInfo, algorithm: TextureAlgorithm) -> u16 {
     let mut mask = 0_u16;
-    for index in 0..16_u8 {
+    // Bedrock returns a rotation directly, so only indices 0 through 3 exist.
+    let index_count = if algorithm == TextureAlgorithm::Bedrock {
+        4
+    } else {
+        16
+    };
+    for index in 0..index_count {
         let accepted = match observation.kind {
             RotationKind::StandardFourWay => {
                 visible_four_way(algorithm, index) == observation.rotation
@@ -116,9 +141,7 @@ fn acceptance_mask(observation: RotationInfo, algorithm: TextureAlgorithm) -> u1
             RotationKind::StandardSide => {
                 visible_four_way(algorithm, index) & 1 == observation.rotation
             }
-            RotationKind::Netherrack(face) => {
-                NETHERRACK_FACE_ROTATIONS[index as usize][face_index(face)] == observation.rotation
-            }
+            RotationKind::Netherrack(face) => netherrack_turn(index, face) == observation.rotation,
         };
         if accepted {
             mask |= 1 << index;
@@ -191,9 +214,9 @@ fn compile_direction(
             });
         } else {
             constraints.push(CompiledRotation {
-                x,
-                y,
-                z,
+                x: i32::from(x),
+                y: i32::from(y),
+                z: i32::from(z),
                 accepted_indices,
             });
         }
@@ -210,12 +233,29 @@ fn compile_direction(
 }
 
 /// Compiles semantic face observations into one acceptance mask per block.
-pub fn prepare_filters(
+pub(crate) fn prepare_filters(
     observations: &[RotationInfo],
     algorithm: TextureAlgorithm,
     directions: &[i32],
     error_tolerance: i32,
 ) -> Result<PreparedFilters, String> {
+    if algorithm == TextureAlgorithm::Bedrock
+        && observations
+            .iter()
+            .any(|observation| observation.kind != RotationKind::StandardFourWay)
+    {
+        return Err("Bedrock supports ordinary four-way filters only; side and netherrack mappings are Java-specific".to_owned());
+    }
+    for &direction in directions {
+        for filter in observations {
+            let (x, z) = rotate_xz(i32::from(filter.x), i32::from(filter.z), direction);
+            if i8::try_from(x).is_err() || i8::try_from(z).is_err() {
+                return Err(format!(
+                    "direction {direction} rotates a filter offset outside int8 range"
+                ));
+            }
+        }
+    }
     let mut prepared = Vec::with_capacity(directions.len());
     let mut conflicts_by_direction = Vec::new();
     let mut viable_directions = 0;
@@ -265,8 +305,24 @@ pub fn prepare_filters(
 
 #[cfg(test)]
 mod tests {
+    use super::super::Compiled;
+    use super::super::models::NETHERRACK_FACE_ROTATIONS;
     use super::*;
-    use crate::texture::get_texture;
+    use crate::rules::texture::get_texture;
+
+    #[test]
+    fn bedrock_rejects_java_face_mappings() {
+        for observation in [
+            RotationInfo::new(0, 0, 0, 0, true),
+            RotationInfo::netherrack(0, 0, 0, 0, Face::Up),
+        ] {
+            assert!(
+                prepare_filters(&[observation], TextureAlgorithm::Bedrock, &[0], 0)
+                    .unwrap_err()
+                    .contains("four-way filters only")
+            );
+        }
+    }
 
     #[test]
     fn legacy_masks_reproduce_bound_four_sampling() {
@@ -276,16 +332,19 @@ mod tests {
             TextureAlgorithm::Vanilla3,
             TextureAlgorithm::Sodium1,
             TextureAlgorithm::Sodium2,
+            TextureAlgorithm::Bedrock,
         ] {
             for x in -12..=12 {
                 for y in -3..=3 {
                     let z = x * 17 - y * 31;
-                    let expected = get_texture(algorithm, x, y, z, 4);
                     let index = get_texture(algorithm, x, y, z, 16);
+                    let expected = visible_four_way(algorithm, index);
                     let full = RotationInfo::new(0, 0, 0, expected, false);
                     let side = RotationInfo::new(0, 0, 0, expected & 1, true);
                     assert_ne!(acceptance_mask(full, algorithm) & (1 << index), 0);
-                    assert_ne!(acceptance_mask(side, algorithm) & (1 << index), 0);
+                    if algorithm != TextureAlgorithm::Bedrock {
+                        assert_ne!(acceptance_mask(side, algorithm) & (1 << index), 0);
+                    }
                 }
             }
         }
@@ -345,7 +404,11 @@ mod tests {
         let prepared = prepare_filters(&observations, TextureAlgorithm::Vanilla3, &[0], 1).unwrap();
         assert_eq!(prepared.directions[0].forced_errors, 1);
         assert_eq!(prepared.directions[0].constraints.len(), 1);
-        assert!(prepared.warning().is_some());
+        assert!(
+            Compiled::from_prepared(prepared, TextureAlgorithm::Vanilla3, &[0])
+                .warning(&[0])
+                .is_some()
+        );
         assert!(prepare_filters(&observations, TextureAlgorithm::Vanilla3, &[0], 0).is_err());
     }
 
@@ -359,7 +422,11 @@ mod tests {
             prepare_filters(&observations, TextureAlgorithm::Vanilla1, &[0, 90], 0).unwrap();
         assert_eq!(prepared.directions[0].forced_errors, 0);
         assert_eq!(prepared.directions[1].forced_errors, 1);
-        assert!(prepared.warning().is_some());
+        assert!(
+            Compiled::from_prepared(prepared, TextureAlgorithm::Vanilla1, &[0, 90])
+                .warning(&[0, 90])
+                .is_some()
+        );
     }
 
     #[test]

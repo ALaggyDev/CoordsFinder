@@ -1,0 +1,319 @@
+# Converted from examples/Doughnut SMP.conf.
+# The legacy filter rows don't record block IDs, so every block is assumed to be deepslate.
+schema = 2
+
+[game]
+edition = "java"
+game_version = "1.21.11"
+texture_rule = "java/vanilla-v3"
+
+[search]
+x_range = [-225000, 225000]
+y_range = [-60, 0]
+z_range = [-225000, 225000]
+headings = [0]
+max_errors = 0
+order = "spiral"
+gpu_tile_size = [16384, 16384]
+verbose = false
+
+[[faces]]
+pos = [0, 0, -4]
+block = "minecraft:deepslate"
+face = "up"
+turn = 180
+mirror = false
+
+[[faces]]
+pos = [1, 0, -4]
+block = "minecraft:deepslate"
+face = "up"
+turn = 180
+mirror = false
+
+[[faces]]
+pos = [2, 0, -4]
+block = "minecraft:deepslate"
+face = "up"
+turn = 0
+mirror = true
+
+[[faces]]
+pos = [3, 0, -4]
+block = "minecraft:deepslate"
+face = "up"
+turn = 0
+mirror = true
+
+[[faces]]
+pos = [4, 0, -4]
+block = "minecraft:deepslate"
+face = "up"
+turn = 0
+mirror = false
+
+[[faces]]
+pos = [0, 0, -3]
+block = "minecraft:deepslate"
+face = "up"
+turn = 180
+mirror = false
+
+[[faces]]
+pos = [1, 0, -3]
+block = "minecraft:deepslate"
+face = "up"
+turn = 0
+mirror = true
+
+[[faces]]
+pos = [2, 0, -3]
+block = "minecraft:deepslate"
+face = "up"
+turn = 180
+mirror = true
+
+[[faces]]
+pos = [3, 0, -3]
+block = "minecraft:deepslate"
+face = "up"
+turn = 180
+mirror = true
+
+[[faces]]
+pos = [4, 0, -3]
+block = "minecraft:deepslate"
+face = "up"
+turn = 0
+mirror = false
+
+[[faces]]
+pos = [0, 0, -2]
+block = "minecraft:deepslate"
+face = "up"
+turn = 180
+mirror = true
+
+[[faces]]
+pos = [1, 0, -2]
+block = "minecraft:deepslate"
+face = "up"
+turn = 0
+mirror = false
+
+[[faces]]
+pos = [2, 0, -2]
+block = "minecraft:deepslate"
+face = "up"
+turn = 0
+mirror = true
+
+[[faces]]
+pos = [3, 0, -2]
+block = "minecraft:deepslate"
+face = "up"
+turn = 0
+mirror = false
+
+[[faces]]
+pos = [4, 0, -2]
+block = "minecraft:deepslate"
+face = "up"
+turn = 0
+mirror = true
+
+[[faces]]
+pos = [0, 0, -1]
+block = "minecraft:deepslate"
+face = "up"
+turn = 0
+mirror = false
+
+[[faces]]
+pos = [1, 0, -1]
+block = "minecraft:deepslate"
+face = "up"
+turn = 0
+mirror = false
+
+[[faces]]
+pos = [2, 0, -1]
+block = "minecraft:deepslate"
+face = "up"
+turn = 0
+mirror = true
+
+[[faces]]
+pos = [3, 0, -1]
+block = "minecraft:deepslate"
+face = "up"
+turn = 0
+mirror = true
+
+[[faces]]
+pos = [0, 0, 0]
+block = "minecraft:deepslate"
+face = "up"
+turn = 180
+mirror = true
+
+[[faces]]
+pos = [1, 0, 0]
+block = "minecraft:deepslate"
+face = "up"
+turn = 0
+mirror = true
+
+[[faces]]
+pos = [0, 0, 1]
+block = "minecraft:deepslate"
+face = "up"
+turn = 0
+mirror = true
+
+[[faces]]
+pos = [0, 0, 9]
+block = "minecraft:deepslate"
+face = "up"
+turn = 180
+mirror = true
+
+[[faces]]
+pos = [0, 0, 10]
+block = "minecraft:deepslate"
+face = "up"
+turn = 180
+mirror = false
+
+[[faces]]
+pos = [1, 0, 10]
+block = "minecraft:deepslate"
+face = "up"
+turn = 180
+mirror = false
+
+[[faces]]
+pos = [2, 0, 10]
+block = "minecraft:deepslate"
+face = "up"
+turn = 180
+mirror = true
+
+[[faces]]
+pos = [0, 0, 11]
+block = "minecraft:deepslate"
+face = "up"
+turn = 180
+mirror = true
+
+[[faces]]
+pos = [1, 0, 11]
+block = "minecraft:deepslate"
+face = "up"
+turn = 0
+mirror = true
+
+[[faces]]
+pos = [2, 0, 11]
+block = "minecraft:deepslate"
+face = "up"
+turn = 180
+mirror = false
+
+[[faces]]
+pos = [3, 0, 11]
+block = "minecraft:deepslate"
+face = "up"
+turn = 0
+mirror = true
+
+[[faces]]
+pos = [1, 0, 12]
+block = "minecraft:deepslate"
+face = "up"
+turn = 0
+mirror = false
+
+[[faces]]
+pos = [2, 0, 12]
+block = "minecraft:deepslate"
+face = "up"
+turn = 0
+mirror = false
+
+[[faces]]
+pos = [3, 0, 12]
+block = "minecraft:deepslate"
+face = "up"
+turn = 0
+mirror = false
+
+[[faces]]
+pos = [4, 0, 12]
+block = "minecraft:deepslate"
+face = "up"
+turn = 0
+mirror = false
+
+[[faces]]
+pos = [2, 0, 13]
+block = "minecraft:deepslate"
+face = "up"
+turn = 0
+mirror = true
+
+[[faces]]
+pos = [3, 0, 13]
+block = "minecraft:deepslate"
+face = "up"
+turn = 180
+mirror = false
+
+[[faces]]
+pos = [4, 0, 13]
+block = "minecraft:deepslate"
+face = "up"
+turn = 0
+mirror = false
+
+[[faces]]
+pos = [2, 0, 14]
+block = "minecraft:deepslate"
+face = "up"
+turn = 0
+mirror = true
+
+[[faces]]
+pos = [3, 0, 14]
+block = "minecraft:deepslate"
+face = "up"
+turn = 0
+mirror = false
+
+[[faces]]
+pos = [4, 0, 14]
+block = "minecraft:deepslate"
+face = "up"
+turn = 180
+mirror = true
+
+[[faces]]
+pos = [3, 0, 15]
+block = "minecraft:deepslate"
+face = "up"
+turn = 0
+mirror = false
+
+[[faces]]
+pos = [4, 0, 15]
+block = "minecraft:deepslate"
+face = "up"
+turn = 0
+mirror = true
+
+[[faces]]
+pos = [1, 1, -5]
+block = "minecraft:deepslate"
+face = "north"
+turn = 0
+mirror = false

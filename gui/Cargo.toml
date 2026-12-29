@@ -1,0 +1,14 @@
+[package]
+name = "coordsfinder-gui"
+version = "2.0.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+description = "Desktop interface for CoordsFinder"
+publish = false
+
+[dependencies]
+coordsfinder = { path = ".." }
+eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "wayland", "x11"] }
+rfd = "0.18"
+tempfile = "3"
